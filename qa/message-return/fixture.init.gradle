@@ -1,0 +1,15 @@
+// Optional, offline UI fixture. Does not change any production variant or installed forum app.
+gradle.beforeProject { project ->
+    if (project.path == ':app') project.pluginManager.withPlugin('com.android.application') {
+        def android = project.extensions.getByName('android')
+        def here = new File(project.findProperty('messageFixtureDir') ?: new File(project.rootDir, 'qa/message-return').absolutePath)
+        android.buildTypes.create('messageReturnQa') {
+            initWith(android.buildTypes.debug)
+            applicationIdSuffix '.messagereturnqa'
+            matchingFallbacks = ['debug']
+        }
+        def sources = android.sourceSets.getByName('messageReturnQa')
+        sources.java.srcDir(new File(here, 'src'))
+        sources.manifest.srcFile(new File(here, 'AndroidManifest.xml'))
+    }
+}
