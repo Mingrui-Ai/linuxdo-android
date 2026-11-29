@@ -70,6 +70,8 @@ data class LocalSyncedDraft(
     val dirty: Boolean = false,
     val conflict: Boolean = false,
     val updatedAt: Long = 0,
+    // 附件卡片仅保存在手机；上传短链仍随正文同步至网页。
+    val media: List<AttachedMedia> = emptyList(),
 )
 
 enum class DraftMergeAction { UseRemote, SaveLocal, Conflict, Unchanged }

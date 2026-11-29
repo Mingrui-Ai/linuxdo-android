@@ -526,12 +526,15 @@ data class ComposerUiState(
     val canSubmit: Boolean get() = (draft.isNotBlank() || attachments.isNotEmpty()) && !submitting && !loadingDraft && !uploading
 }
 
+data class QueuedTopicNotice(val owner: Long, val title: String, val originalSaved: Boolean)
+
 data class TopicCreatorUiState(
     val open: Boolean = false,
     val loadingDraft: Boolean = false,
     val syncStatus: String? = null,
     val remoteRevision: Long = 0,
     val draftKey: String = "new_topic",
+    val resultUnconfirmed: Boolean = false,
     val sequence: Long = 0L,
     val action: String = "createTopic",
     val replyTopicId: Long? = null,
@@ -900,6 +903,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val composer = _composer.asStateFlow()
     private val _topicCreator = MutableStateFlow(TopicCreatorUiState())
     val topicCreator = _topicCreator.asStateFlow()
+    private val _queuedTopic = MutableStateFlow<QueuedTopicNotice?>(null)
+    val queuedTopic = _queuedTopic.asStateFlow()
+    fun dismissQueuedTopic() { _queuedTopic.value = null }
     private val _drafts = MutableStateFlow(DraftsUiState())
     val drafts = _drafts.asStateFlow()
     private val _history = MutableStateFlow(HistoryUiState(entries = container.historyStore.syncedEntries()))
@@ -5378,7 +5384,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             (_topicCreator.value.submitting && _topicCreator.value.draftKey == key)
 
     /** 发送当前内容无需先备份到网页；锁只用于等待已发出的保存完成，避免旧草稿复活。 */
-    private suspend fun <T> submitWithDraftSnapshot(key: String, content: SyncedDraftContent, submit: suspend (String) -> T): T {
+    private suspend fun <T> submitWithDraftSnapshot(key: String, content: SyncedDraftContent,
+        canClear: suspend (T) -> Boolean = { true }, submit: suspend (String) -> T): T {
         val userId = store.currentUserId()
         val generation = accountScopeGeneration
         return draftSyncLocks.getOrPut(key) { kotlinx.coroutines.sync.Mutex() }.withLock {
@@ -5390,6 +5397,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // 独立键避免发送时删除尚未确认的网页版本；共享草稿随后按内容与序号清理。
             val publishKey = "android_" + java.util.UUID.randomUUID().toString().replace("-", "")
             val result = submit(publishKey)
+            if (!canClear(result)) return@withLock result
             // 提交成功后不能因清理失败要求用户重发。
             if (userId == store.currentUserId() && generation == accountScopeGeneration) {
                 advanceDraftRevision(key)
@@ -5462,16 +5470,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_topicCreator.value.open) add(_topicCreator.value.draftKey)
     }
 
-    private fun persistDraft(key: String, content: SyncedDraftContent) {
+    private fun persistDraft(key: String, content: SyncedDraftContent, media: List<AttachedMedia>? = null) {
         val userId = store.currentUserId()
         if (userId <= 0 || store.sessionChanging || _accounts.value.switching) return
         advanceDraftRevision(key)
         try {
             val previous = accountDraftStore.get(userId, key)
             if (previous == null && content.empty) return
-            if (previous?.content == content) return
+            if (previous?.content == content && (media == null || media == previous.media)) return
             accountDraftStore.put(userId, (previous ?: LocalSyncedDraft(key, content)).copy(
-                content = content, dirty = true, updatedAt = System.currentTimeMillis()))
+                content = content, dirty = true, updatedAt = System.currentTimeMillis(), media = media ?: previous?.media.orEmpty()))
             setDraftSyncStatus(key, "已保存到手机，关闭后同步")
         } catch (error: Exception) { setDraftSyncStatus(key, "手机保存失败，请保持编辑器打开") }
     }
@@ -5486,7 +5494,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun persistCreatorDraft() {
         val current = _topicCreator.value
         if (!current.open || current.loadingDraft || current.submitting) return
-        persistDraft(current.draftKey, creatorDraftContent(current))
+        persistDraft(current.draftKey, creatorDraftContent(current), current.attachments)
     }
 
     private fun setDraftSyncStatus(key: String, status: String) {
@@ -5552,7 +5560,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             accountDraftStore.remove(userId, key)
                             if (local != null) applyDraftContent(key, local.content.copy(raw = "", title = ""), remote.sequence)
                         } else {
-                            accountDraftStore.put(userId, LocalSyncedDraft(key, remote.content, remote.content, remote.sequence, remote.data))
+                            accountDraftStore.put(userId, LocalSyncedDraft(key, remote.content, remote.content, remote.sequence, remote.data,
+                                media = local?.media.orEmpty().filter { it.uploaded.shortUrl in remote.content.raw }))
                             applyDraftContent(key, remote.content, remote.sequence)
                         }
                     }
@@ -5624,7 +5633,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (creatorDraftContent(current) == content) return@update current.copy(sequence = sequence)
                 val updated = current.copy(title = content.title, raw = content.raw, categoryId = content.categoryId,
                     tags = content.tags, action = content.action, replyTopicId = content.topicId,
-                    replyToPostNumber = content.replyToPostNumber, attachments = emptyList(), sequence = sequence,
+                    replyToPostNumber = content.replyToPostNumber, attachments = accountDraftStore.get(store.currentUserId(), key)?.media.orEmpty()
+                        .filter { it.uploaded.shortUrl in content.raw }, sequence = sequence,
                     remoteRevision = current.remoteRevision + 1)
                 updated.copy(savedSnapshot = updated.currentSnapshot)
             }
@@ -5947,6 +5957,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         populateCreatorEmojis()
     }
 
+    fun editPendingTopicCopy(owner: Long, key: String) {
+        if (owner <= 0 || owner != store.currentUserId() || store.sessionChanging || _accounts.value.switching || _topicCreator.value.open) return
+        try {
+            val source = container.pendingTopics.entries(owner).firstOrNull { it.key == key && it.listed } ?: return
+            val existing = accountDraftStore.get(owner, source.copyDraftKey)
+            val draft = existing?.content ?: source.draft
+            val media = existing?.media ?: source.media
+            val base = TopicCreatorUiState(open = true, draftKey = source.copyDraftKey, title = draft.title,
+                raw = if (existing == null) source.editorRaw else draft.raw, tags = draft.tags,
+                categoryId = resolveCreatableCategoryId(draft.categoryId), attachments = media,
+                sequence = existing?.sequence ?: 0L)
+            if (existing == null) accountDraftStore.put(owner, LocalSyncedDraft(source.copyDraftKey,
+                draft.copy(categoryId = base.categoryId), dirty = true, updatedAt = System.currentTimeMillis(), media = media))
+            _topicCreator.value = base.copy(savedSnapshot = base.currentSnapshot)
+            if (!_categories.value.loaded && !_categories.value.loading) loadCategories()
+            ensureTopicCreatorCategoryPermissions()
+            populateCreatorEmojis()
+        } catch (_: Exception) { Toast.makeText(getApplication(), "无法打开手机草稿，请稍后再试", Toast.LENGTH_LONG).show() }
+    }
+
     private fun cacheSelectedDraft(draft: DraftItem): Boolean = try {
         val userId = store.currentUserId()
         if (userId > 0 && accountDraftStore.get(userId, draft.draftKey) == null) {
@@ -6000,6 +6030,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             replyToPostNumber = draft.replyToPostNumber,
             title = draft.title,
             raw = draft.raw,
+            attachments = accountDraftStore.get(store.currentUserId(), draft.draftKey)?.media.orEmpty()
+                .filter { it.uploaded.shortUrl in draft.raw },
             categoryId = validCategoryId,
             tags = draft.tags,
         )
@@ -6151,7 +6183,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitTopicCreator(onPublished: (Long, String, Int?) -> Unit) {
         val current = _topicCreator.value
-        if (!current.open || !current.canSubmit) return
+        if (!current.open || !current.canSubmit || pageJobs["createTopic"]?.isActive == true) return
+        val owner = store.currentUserId()
+        val generation = accountScopeGeneration
+        fun sameEditor() = owner == store.currentUserId() && generation == accountScopeGeneration &&
+            !store.sessionChanging && _topicCreator.value.open && _topicCreator.value.draftKey == current.draftKey
         if (!current.isReplyDraft && current.categoryId == null) {
             _topicCreator.update { it.copy(error = "请先选择话题分类") }
             return
@@ -6163,17 +6199,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val rawToSubmit = assembleRaw(current.raw, current.attachments)
+        _topicCreator.update { it.copy(submitting = true, error = null, notice = null, resultUnconfirmed = false) }
         pageJobs["createTopic"] = viewModelScope.launch {
-            _topicCreator.update { it.copy(submitting = true, error = null, notice = null) }
             try {
                 if (current.isReplyDraft) {
                     val targetTopicId = requireNotNull(current.replyTopicId)
-                    when (val result = submitWithDraftSnapshot(current.draftKey, content) { publishKey -> repository.createPost(
+                    val result = submitWithDraftSnapshot(current.draftKey, content) { publishKey -> repository.createPost(
                         topicId = targetTopicId,
                         raw = rawToSubmit,
                         replyToPostNumber = current.replyToPostNumber,
                         draftKey = publishKey,
-                    ) }) {
+                    ) }
+                    if (!sameEditor()) return@launch
+                    when (result) {
                         is PostResult.Success -> {
                             applyCreatedPost(targetTopicId, result.post)
                             _drafts.update { state -> state.copy(items = state.items.filterNot { it.draftKey == current.draftKey }) }
@@ -6187,13 +6225,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 } else {
-                    when (val result = submitWithDraftSnapshot(current.draftKey, content) { publishKey -> repository.createTopic(
+                    var saved = true
+                    val result = submitWithDraftSnapshot(current.draftKey, content, canClear = { received ->
+                        if (received is PostResult.Enqueued) {
+                            val original = org.linuxdo.android.data.PendingTopic(java.util.UUID.randomUUID().toString(), received.reviewId,
+                                content, current.raw, current.attachments, System.currentTimeMillis(), fromPhone = true)
+                            saved = try {
+                                withContext(Dispatchers.IO) { container.pendingTopics.record(owner, original) }; true
+                            } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                        }
+                        saved
+                    }) { publishKey -> repository.createTopic(
                         title = current.title,
                         raw = rawToSubmit,
                         categoryId = current.categoryId,
                         tags = current.tags,
                         draftKey = publishKey,
-                    ) }) {
+                    ) }
+                    if (!sameEditor()) return@launch
+                    when (result) {
                         is PostResult.Success -> {
                             val newTopicId = result.post.topicId ?: 0L
                             _drafts.update { state -> state.copy(items = state.items.filterNot { it.draftKey == current.draftKey }) }
@@ -6206,16 +6256,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         is PostResult.Enqueued -> {
-                            _drafts.update { state -> state.copy(items = state.items.filterNot { it.draftKey == current.draftKey }) }
                             _topicCreator.value = TopicCreatorUiState()
-                            Toast.makeText(getApplication(), "您的话题已提交，正等待管理员审核后显示", Toast.LENGTH_LONG).show()
+                            _queuedTopic.value = QueuedTopicNotice(owner, current.title, saved)
                         }
                     }
                 }
+            } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                if (sameEditor()) _topicCreator.update { it.copy(submitting = false, resultUnconfirmed = true,
+                    error = "提交结果未确认，原稿已保留。请先查看${if (current.isReplyDraft) "原话题" else "我的话题"}，再决定是否重发。") }
             } catch (error: CancellationException) {
+                if (sameEditor()) _topicCreator.update { it.copy(submitting = false) }
                 throw error
             } catch (error: Exception) {
-                _topicCreator.update { it.copy(submitting = false, error = UserErrorMessage.format(error, "发布失败，请稍后重试")) }
+                if (!sameEditor()) return@launch
+                val unknown = !current.isReplyDraft && (error is NetworkTimeoutException || error is java.io.IOException ||
+                    error is kotlinx.serialization.SerializationException || (error is HttpStatusException && error.status >= 500))
+                _topicCreator.update { it.copy(submitting = false, resultUnconfirmed = unknown, error = if (unknown)
+                    "提交结果未确认，原稿已保留。请先查看我的话题，再决定是否重发。" else UserErrorMessage.format(error, "发布失败，请稍后重试")) }
                 handlePageFailure(error) {}
             }
         }
@@ -9803,6 +9860,7 @@ fun openTopicSearch(topicId: Long, title: String) {
         _composer.value = ComposerUiState()
         _topicCreator.value = TopicCreatorUiState()
         _drafts.value = DraftsUiState()
+        _queuedTopic.value = null
         _feedStates.value = emptyMap()
         homeFilterCache.clear()
         _homeFilter.value = org.linuxdo.android.data.HomeFilterState()

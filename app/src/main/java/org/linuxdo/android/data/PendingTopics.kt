@@ -21,7 +21,7 @@ data class PendingTopic(
     val fromPhone: Boolean,
     val listed: Boolean = true,
 ) {
-    val copyDraftKey: String get() = "new_topic_" + UUID.nameUUIDFromBytes(key.toByteArray()).toString().replace("-", "").take(24)
+    val copyDraftKey: String get() = "new_topic_copy_" + UUID.nameUUIDFromBytes(key.toByteArray()).toString().replace("-", "").take(24)
 }
 
 internal fun decodePendingTopics(response: JsonObject, owner: Long): List<PendingTopic> {
