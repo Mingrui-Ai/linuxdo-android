@@ -162,8 +162,8 @@ object ChallengeDetector {
     )
 
     fun isChallenge(status: Int, mitigatedHeader: String?, body: String): Boolean {
-        // 429 表示当前会话或出口正在限流。即使带有 CF 头也应进入退让，
-        // 不能立即拉起验证页再额外制造首页、CSRF 和通知请求。
+        // 429 先走统一退让；挑战头另由 isChallenge429 识别。
+        // 避免在等待期间自动拉起网页产生更多请求，不能据状态码推断挑战原因。
         if (status == 429) return false
         // 1. 最权威标志: CF 挑战专用响应头
         if (mitigatedHeader?.contains("challenge", ignoreCase = true) == true) return true
@@ -177,9 +177,8 @@ object ChallengeDetector {
     }
 
     /**
-     * 区分 Cloudflare WAF 速率规则触发的挑战型 429（cf-mitigated: challenge）与真限流
-     * （CF Error 1015 / Discourse JSON wait_seconds）。
-     * 挑战型 429 可通过静默刷新 cf_clearance 恢复，不应直接打入全局限流冷却。
+     * 区分带挑战页标记的 429 和明确的限流正文（Error 1015 / Discourse JSON）。
+     * 该标记不能说明具体 WAF 规则或凭据是否有效，两者均应遵守服务端等待时间。
      */
     fun isChallenge429(status: Int, mitigatedHeader: String?, body: String): Boolean {
         if (status != 429) return false

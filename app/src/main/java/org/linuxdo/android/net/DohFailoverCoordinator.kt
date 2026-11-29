@@ -236,23 +236,6 @@ class DohFailoverCoordinator(
     }
 
     /**
-     * 等待或获取最新代次（供 GET/HEAD 请求安全重试）。
-     */
-    suspend fun awaitOrGetNextEpoch(fromGeneration: Long): TransportEpoch {
-        // 如果已经切到新代次，直接返回
-        val current = currentEpoch.get()
-        if (current.generation > fromGeneration) return current
-
-        // 若仍在同代次，短暂等待单飞协程完成轮换（最多等 1500ms）
-        for (i in 0 until 15) {
-            delay(100)
-            val updated = currentEpoch.get()
-            if (updated.generation > fromGeneration) return updated
-        }
-        return currentEpoch.get()
-    }
-
-    /**
      * 用户在设置页手动选择节点（优先级最高）。
      *
      * 重置该节点的故障惩罚，并同步重置有效节点。
@@ -312,16 +295,6 @@ class DohFailoverCoordinator(
             Log.i(TAG, "网络设置刷新: ${newEpoch.routeMode.label} (gen $newGen)")
         }
         startSmartRouteMonitoring()
-    }
-
-    /** 主动清理空闲/半开连接，并在直连 Anycast 模式下轮换优选节点（供幂等单次重试恢复）。 */
-    fun onIdempotentSingleFailureRetry(epochGen: Long) {
-        val epoch = currentEpoch.get()
-        if (epoch.generation != epochGen) return
-        runCatching { epoch.client.connectionPool.evictAll() }
-        if (epoch.transport != null && (!store.isDohEnabled() || epoch.routeMode == NetworkRouteMode.DIRECT)) {
-            anycastPool?.rotateWinner()
-        }
     }
 
     /** 进程启动或冷态预热 Anycast 节点池，避免首个业务请求盲选未探测节点超时。 */

@@ -384,7 +384,7 @@ class TopicRepository(
         )
     }
 
-    /** 主站速率型 429 挑战：递增冷却 + 轻提示，凭据保留。 */
+    /** 带挑战标记的主站 429：递增冷却并保留凭据，不能承诺等待后自动恢复。 */
     private fun enterChallenge429Cooldown(
         path: String,
         retryAfterSeconds: Long?,
@@ -413,7 +413,7 @@ class TopicRepository(
         if (remaining <= 0L) {
             diagnostics.log("429 速率挑战迟到旧响应: $path，已恢复或跨会话，不重开冷却")
         } else {
-            diagnostics.log("429 速率挑战(第 $streak 次): $path，保留 cf_clearance，递增冷却 ${(remaining + 999L) / 1_000L}s 后自愈")
+            diagnostics.log("429 挑战响应(第 $streak 次): $path，保留凭据，至少等待 ${(remaining + 999L) / 1_000L}s；挑战原因未知")
         }
         return RateLimitException(
             retryAfterMs = remaining,

@@ -190,6 +190,51 @@ adb -s $serial install -r app/build/outputs/apk/androidTest/debug/app-debug-andr
 
 </details>
 
+### 2026-11-29 晚 · 复测与底层自动重试
+
+重新开启同一台 MuMu 2（`LinuxDo-CF-Diagnostics`），核对仍是 `7e093b2` 对应安装包，原有 12 项通知/传输检查与 8 项写入/上传/账户读取检查全部通过。约两分钟首页观测中，首页与通知各 2 次成功，浏览历史定时请求为 0；另有阅读进度和元数据请求，不能把“首页+通知”当作全应用流量。
+
+继续检查共享 HTTP 客户端后复现了两条此前测试没有覆盖的路径：
+
+- `DohFailoverInterceptor` 在失败后新建独立 `Call`，越过上层调度计数；原请求已经取消、旧客户端已换代时仍可能再调用一次。现只上报仍有效的连接故障，交还原异常，不再另建请求；取消或旧客户端报错不惩罚当前通道。
+- 跟随系统/平台 TLS 没有安装内置网络已有的单次写入保护，OkHttp 可以因 `503 / Retry-After: 0` 重发正文。本机 HTTPS 服务确认旧版每次 POST、PUT、DELETE 实际各收到两次（网络拦截器计数还包括一次失效连接尝试）；修复后各收到一次并返回 503。现在所有共享客户端均关闭连接失败自动重试，写入均标记为不可自动重放。正常响应和 HTTP 429 仍原样返回，显式下载继续使用其独立策略。
+
+新增 10 项检查覆盖上述两条真实生产调用路径，旧包 3/10、新包 10/10 通过。错误响应用本机服务或拦截器产生，不向论坛发送测试写操作。
+
+保留原有 20 项回归，修复后全部通过；最终 Debug APK 与独立测试包构建成功（2 分 19 秒），网络改动的 `lintVitalDebug` 通过。关闭连接失败自动重试的取舍是：偶发断线可能直接提示错误，需要用户稍后重试；不再用脱离原请求的隐藏调用掩盖故障。
+
+MuMu 2 使用应用已有的「跟随系统」，未检测到系统 VPN 或 HTTP 代理。切换后连续 4 分 24 秒首页观测中，首页与通知各成功 4 次，另有 1 次元数据请求。最终包保留数据安装，首次安装时间仍为 `2026-11-29 00:52:03`；冷启动 3118ms，登录和列表滑动正常，随后 3 分 16 秒首页与通知各成功 3 次，另有 12 次启动/资料等请求，日志未出现 403、429 或传输失败，当前进程无崩溃日志。这是当前网络下的实测结果，诊断记录不等于全流量抓包，也不能保证其他时段或站点策略不再触发限制。
+
+ECH 还存在独立问题：电脑对两个已配置 DNS 服务查询 HTTPS 记录，都得到带 ECH 参数的有效响应；模拟器调用实际 JNI 库的一次 TLS 握手成功，另一次 DNS 查询报 `doh_connection_or_certificate_failed`。这不能证明服务器没有 ECH 配置，也没有证明所有握手故障已经修好。上游当前 `liblinuxdo_doh.so` 的 Git blob 与本分支相同（`dbb218a27a62ea871c5cd7ea1939f31b1e85a3ce`），仓库没有对应 Rust 源码。此次修复没有替换原生库或降低证书校验。
+
+`cf-mitigated: challenge` 只能确认返回挑战页，不能推导出具体防护规则或承诺冷却后自愈；以 [Cloudflare 官方响应说明](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/) 为准。请求退让能减少客户端造成的负载，仍需遵守站点限制及正常验证流程。
+
+<details>
+<summary>复测底层重试（本机 HTTPS 服务 + 专用 Android 模拟器）</summary>
+
+需要 Python `cryptography`，测试证书只信任于该测试客户端，生成文件放在忽略的 `.gradle/local-qa/network-transport/`。先生成证书、编译测试包，在一个终端启动本机服务：
+
+```powershell
+python qa/network-transport/local_tls.py cert
+.\gradlew.bat -I qa/network-transport/tests.init.gradle :app:assembleDebug :app:assembleDebugAndroidTest
+python qa/network-transport/local_tls.py serve
+```
+
+在另一终端安装并测试（将序列号替换为专用模拟器）：
+
+```powershell
+$serial = '你的测试模拟器序列号'
+adb -s $serial reverse tcp:18763 tcp:18763
+adb -s $serial install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s $serial install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+.\qa\network-transport\check.ps1 -DeviceSerial $serial
+adb -s $serial reverse --remove tcp:18763
+```
+
+服务端应只打印一次 POST、PUT、DELETE；结束后在服务端终端按 Ctrl+C。
+
+</details>
+
 ## 📜 授权与致谢
 
 原作者 **xuemk** 已于 2026 年 11 月 23 日[明确授权非商业修改、公开维护与免费分发衍生 APK](https://github.com/xuemk/linuxdo-android/issues/15#issuecomment-7101351472)。本项目遵循 [LinuxDo Android Non-Commercial License](./LICENSE)（非商业、无广告、保留原作者署名与独立包名/签名/图标），第三方依赖遵循各自许可证。

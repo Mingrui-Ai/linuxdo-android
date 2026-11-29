@@ -53,10 +53,11 @@ fun buildSharedHttpClient(
         .connectTimeout(Config.CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         // 读超时保持较长:Coil 的图片请求复用同一个客户端,大图需要时间读完。
         .readTimeout(25, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
         .followRedirects(true)
 
     if (failoverCoordinator != null) {
-        // 应用级故障上报与幂等单次重试拦截器（置于最外层，感知 DNS/连接/TLS 全阶段）
+        // 只上报故障，不在调度器之外创建重试请求。
         builder.addInterceptor(DohFailoverInterceptor(failoverCoordinator))
     }
 
@@ -78,6 +79,10 @@ fun buildSharedHttpClient(
     } else if (routeMode == NetworkRouteMode.DIRECT && anycastPool != null) {
         builder.dns(AnycastDns(anycastPool, fallback = Dns.SYSTEM))
     }
+
+    // 写请求的单次发送保护必须覆盖系统 TLS 和初始化失败时的平台 TLS。
+    // retryOnConnectionFailure(false) 本身不阻止 503 / Retry-After: 0 的 HTTP 重放。
+    if (dohTransport == null) builder.addInterceptor(DohNoReplayInterceptor())
 
     return builder
         .addInterceptor { chain ->
