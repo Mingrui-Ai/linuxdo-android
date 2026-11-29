@@ -37,6 +37,14 @@ internal class ComposerImeDismissState {
     }
 }
 
+/** 输入过的空行也属于编辑内容；仅空输入且没有附件/失败现场时随键盘关闭。 */
+internal fun keepComposerAfterKeyboardHide(
+    raw: String,
+    hasAttachments: Boolean = false,
+    submissionAttempted: Boolean = false,
+    hasError: Boolean = false,
+): Boolean = raw.isNotEmpty() || hasAttachments || submissionAttempted || hasError
+
 /** 键盘、系统返回和遮罩点击共享同一关闭动作，调用方仍负责保存草稿/提交中的保护。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
