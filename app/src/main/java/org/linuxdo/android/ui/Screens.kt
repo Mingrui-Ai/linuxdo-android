@@ -7207,12 +7207,7 @@ internal class RichMarkdownEditorView(context: Context) : EditText(context) {
         var cursor = 0
         for (match in matches) {
             if (match.range.first > cursor) {
-                val textBefore = raw.substring(cursor, match.range.first)
-                val trimmed = if (textBefore.endsWith("\n\n")) textBefore.trimEnd('\n') + "\n" else textBefore
-                sb.append(trimmed)
-            }
-            if (sb.isNotEmpty() && !sb.endsWith("\n")) {
-                sb.append("\n")
+                sb.append(raw.substring(cursor, match.range.first))
             }
             val spanStart = sb.length
             sb.append(OBJECT_REPLACEMENT_CHAR)
@@ -7224,11 +7219,7 @@ internal class RichMarkdownEditorView(context: Context) : EditText(context) {
                     sb.setSpan(createPollSpan(match.spec), spanStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
-            sb.append("\n")
             cursor = match.range.last + 1
-            while (cursor < raw.length && raw[cursor] == '\n') {
-                cursor++
-            }
         }
         if (cursor < raw.length) {
             sb.append(raw.substring(cursor))
@@ -7257,30 +7248,7 @@ internal class RichMarkdownEditorView(context: Context) : EditText(context) {
         val pollSpans = ed.getSpans(0, ed.length, CreatorPollSpan::class.java).map { span ->
             Triple(ed.getSpanStart(span), ed.getSpanEnd(span), span.spec.toBBCode())
         }
-        val allSpans = (mediaSpans + pollSpans).filter { it.first >= 0 && it.second > it.first }
-            .sortedBy { it.first }
-
-        if (allSpans.isEmpty()) return ed.toString().trimEnd()
-
-        val sb = StringBuilder()
-        var cursor = 0
-        for ((start, end, md) in allSpans) {
-            if (start > cursor) {
-                val seg = ed.subSequence(cursor, start).toString()
-                sb.append(seg.trimEnd('\n'))
-            }
-            if (sb.isNotEmpty()) {
-                sb.append("\n\n")
-            }
-            sb.append(md)
-            sb.append("\n\n")
-            cursor = end
-        }
-        if (cursor < ed.length) {
-            val tail = ed.subSequence(cursor, ed.length).toString()
-            sb.append(tail.trimStart('\n'))
-        }
-        return sb.toString().trimEnd()
+        return exportEditorMarkdown(ed, mediaSpans + pollSpans)
     }
 
     private fun createSpan(media: AttachedMedia): CreatorMediaSpan {
