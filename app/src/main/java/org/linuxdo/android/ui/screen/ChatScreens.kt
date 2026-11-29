@@ -261,6 +261,7 @@ private fun formatBubbleClock(iso: String?): String {
 
 @Composable
 internal fun ChatList(
+    list: androidx.compose.foundation.lazy.LazyListState,
     state: ChatUiState,
     directMessages: Boolean,
     dmFilter: DirectMessageFilter,
@@ -284,9 +285,8 @@ internal fun ChatList(
     val allDmChannels = remember(state.channels, directMessages) {
         if (directMessages) state.channels.filter { it.isDirectMessage } else emptyList()
     }
-    val list = rememberLazyListState()
     org.linuxdo.android.ui.design.ScrollToTopOnRequest(list, scrollToTopRequest)
-    LaunchedEffect(searchQuery, dmFilter, channelFilter) { list.scrollToItem(0) }
+    LaunchedEffect(searchQuery, dmFilter, channelFilter) { list.requestScrollToItem(0) }
     // 新会话顶置或后台刷新置顶时，防止 LazyColumn 跟随旧首条 ID 向下偏移。
     val currentHeadId = currentList.firstOrNull()?.id
     var lastHeadId by remember { mutableStateOf<Long?>(null) }
@@ -306,7 +306,7 @@ internal fun ChatList(
             wasInactive = !active || enteringForeground,
         )
         if (headChanged || headChangedWhileAway) {
-            list.scrollToItem(0)
+            list.requestScrollToItem(0)
         }
         lastHeadId = currentHeadId
         if (active) {

@@ -145,7 +145,18 @@ internal fun MessagesScreen(
     var channelFilter by rememberSaveable { mutableStateOf(ChannelListFilter.All) }
     var showNewDmSheet by rememberSaveable { mutableStateOf(false) }
     val notificationList = rememberLazyListState()
+    val directMessageList = rememberLazyListState()
+    val channelList = rememberLazyListState()
     val listBars = LocalListBars.current
+
+    fun revealSection(target: MessageSection) {
+        when (target) {
+            MessageSection.Notifications -> notificationList
+            MessageSection.DirectMessages -> directMessageList
+            MessageSection.Channels -> channelList
+        }.requestScrollToItem(0)
+        listBars?.value = true
+    }
 
     fun selectNotificationFilter(target: NotificationFilter) {
         // 在数据替换前清除旧首条的 key 锚点，包括重复点击当前分类。
@@ -156,6 +167,9 @@ internal fun MessagesScreen(
     LaunchedEffect(filter) {
         notificationList.requestScrollToItem(0)
         if (active && section == MessageSection.Notifications) listBars?.value = true
+    }
+    LaunchedEffect(dmFilter, channelFilter) {
+        if (active && section != MessageSection.Notifications) revealSection(section)
     }
 
     LaunchedEffect(showSearch) {
@@ -199,6 +213,7 @@ internal fun MessagesScreen(
     val boundaryFeedback = rememberTabBoundaryFeedback()
 
     LaunchedEffect(section) {
+        revealSection(section)
         settleJob?.cancel()
         if (pager.currentPage != section.ordinal || pager.currentPageOffsetFraction != 0f) {
             pager.scrollToPage(section.ordinal)
@@ -207,11 +222,13 @@ internal fun MessagesScreen(
 
     fun settleTo(targetIndex: Int, tapped: Boolean = false) {
         settleJob?.cancel()
+        val targetSection = MessageSection.entries[targetIndex]
+        // 点击/横滑切换前先定位目标页，避免转场先显示旧列表中部。
+        if (targetSection != latestSection || tapped) revealSection(targetSection)
         settleJob = scope.launch {
             val distance = abs(targetIndex - pager.currentPage - pager.currentPageOffsetFraction)
             val duration = (220 * distance).toInt().coerceIn(85, 220)
             pager.animateScrollToPage(targetIndex, animationSpec = tween(duration, easing = FastOutSlowInEasing))
-            val targetSection = MessageSection.entries[targetIndex]
             if (targetSection != latestSection || tapped) {
                 latestOnSection(targetSection)
             }
@@ -389,20 +406,20 @@ internal fun MessagesScreen(
                                         label = "全部",
                                         selected = dmFilter == DirectMessageFilter.All,
                                         count = dmChannels.size.takeIf { it > 0 },
-                                        onClick = { dmFilter = DirectMessageFilter.All },
+                                        onClick = { revealSection(MessageSection.DirectMessages); dmFilter = DirectMessageFilter.All },
                                     )
                                     MessageFilterPill(
                                         label = "未读",
                                         selected = dmFilter == DirectMessageFilter.Unread,
                                         count = unreadDmConversationCount.takeIf { it > 0 },
                                         showDot = unreadDmConversationCount > 0 && dmFilter != DirectMessageFilter.Unread,
-                                        onClick = { dmFilter = DirectMessageFilter.Unread },
+                                        onClick = { revealSection(MessageSection.DirectMessages); dmFilter = DirectMessageFilter.Unread },
                                     )
                                     MessageFilterPill(
                                         label = "群聊",
                                         selected = dmFilter == DirectMessageFilter.Group,
                                         count = dmGroupCount.takeIf { it > 0 },
-                                        onClick = { dmFilter = DirectMessageFilter.Group },
+                                        onClick = { revealSection(MessageSection.DirectMessages); dmFilter = DirectMessageFilter.Group },
                                     )
                                 }
 
@@ -411,20 +428,20 @@ internal fun MessagesScreen(
                                         label = "全部频道",
                                         selected = channelFilter == ChannelListFilter.All,
                                         count = publicChannels.size.takeIf { it > 0 },
-                                        onClick = { channelFilter = ChannelListFilter.All },
+                                        onClick = { revealSection(MessageSection.Channels); channelFilter = ChannelListFilter.All },
                                     )
                                     MessageFilterPill(
                                         label = "有新消息",
                                         selected = channelFilter == ChannelListFilter.Unread,
                                         count = unreadChannelCount.takeIf { it > 0 },
                                         showDot = unreadChannelCount > 0 && channelFilter != ChannelListFilter.Unread,
-                                        onClick = { channelFilter = ChannelListFilter.Unread },
+                                        onClick = { revealSection(MessageSection.Channels); channelFilter = ChannelListFilter.Unread },
                                     )
                                     MessageFilterPill(
                                         label = "免打扰",
                                         selected = channelFilter == ChannelListFilter.Muted,
                                         count = mutedChannelCount.takeIf { it > 0 },
-                                        onClick = { channelFilter = ChannelListFilter.Muted },
+                                        onClick = { revealSection(MessageSection.Channels); channelFilter = ChannelListFilter.Muted },
                                     )
                                 }
                             }
@@ -488,6 +505,7 @@ internal fun MessagesScreen(
 
                 MessageSection.DirectMessages -> {
                     ChatList(
+                        list = directMessageList,
                         state = chat,
                         directMessages = true,
                         dmFilter = dmFilter,
@@ -505,6 +523,7 @@ internal fun MessagesScreen(
 
                 MessageSection.Channels -> {
                     ChatList(
+                        list = channelList,
                         state = chat,
                         directMessages = false,
                         dmFilter = DirectMessageFilter.All,
