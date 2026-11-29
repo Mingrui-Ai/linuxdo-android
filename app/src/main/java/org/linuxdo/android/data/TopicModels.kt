@@ -1037,14 +1037,20 @@ sealed class PostResult {
     companion object {
         fun decode(response: JsonElement, json: Json): PostResult {
             val root = response as? JsonObject
-                ?: error("提交结果无法确认，请先检查回复是否已发布")
+                ?: throw kotlinx.serialization.SerializationException("未收到可识别的提交结果")
+            if ((root["success"] as? JsonPrimitive)?.booleanOrNull == false) {
+                val reason = (root["errors"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.joinToString("；")
+                throw IllegalArgumentException(reason?.takeIf(String::isNotBlank) ?: "站点未接受本次提交")
+            }
             val action = (root["action"] as? JsonPrimitive)?.contentOrNull
             val queued = (root["queued"] as? JsonPrimitive)?.booleanOrNull == true
             val pending = root["pending_post"] as? JsonObject
             if (action == "enqueued" || pending != null || queued) {
                 return Enqueued((pending?.get("id") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 })
             }
-            return Success(json.decodeFromJsonElement(Post.serializer(), root))
+            val post = json.decodeFromJsonElement(Post.serializer(), root["post"] as? JsonObject ?: root)
+            if (post.id <= 0) throw kotlinx.serialization.SerializationException("未收到有效的帖子编号")
+            return Success(post)
         }
     }
 }

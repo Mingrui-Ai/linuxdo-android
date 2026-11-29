@@ -1,8 +1,6 @@
 package org.linuxdo.android.data
 
 import android.content.Context
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -30,7 +28,8 @@ internal fun decodePendingTopics(response: JsonObject, owner: Long): List<Pendin
         val row = element.jsonObject
         fun field(name: String) = (row[name] as? JsonPrimitive)?.contentOrNull
         // 有 topic_id 的是回帖，不应出现在「我的话题」。
-        if (field("created_by_id")?.toLongOrNull() != owner || (field("topic_id")?.toLongOrNull() ?: 0) > 0) return@mapNotNull null
+        val author = field("created_by_id")?.toLongOrNull() ?: error("待审核记录缺少作者")
+        if (author != owner || (field("topic_id")?.toLongOrNull() ?: 0) > 0) return@mapNotNull null
         val id = field("id")?.toLongOrNull()?.takeIf { it > 0 } ?: error("待审核记录缺少编号")
         val draft = SyncedDraftContent(title = field("title") ?: error("待审核话题缺少标题"),
             raw = field("raw_text") ?: error("待审核话题缺少原文"), categoryId = field("category_id")?.toIntOrNull(),
@@ -66,8 +65,6 @@ internal fun mergePendingTopics(local: List<PendingTopic>, remote: List<PendingT
 class PendingTopicStore(context: Context) {
     private val prefs = SafeEncryptedPrefs.open(context, "pending_topic_originals")
     private val json = Json { ignoreUnknownKeys = true }
-    private val changes = MutableStateFlow(0L)
-    val revision = changes.asStateFlow()
 
     @Synchronized fun entries(owner: Long): List<PendingTopic> = if (owner <= 0) emptyList() else
         prefs.getString("topics_$owner", null)?.let { json.decodeFromString<List<PendingTopic>>(it) }.orEmpty()
@@ -86,6 +83,5 @@ class PendingTopicStore(context: Context) {
     private fun save(owner: Long, rows: List<PendingTopic>) {
         require(owner > 0)
         check(prefs.edit().putString("topics_$owner", json.encodeToString(rows)).commit()) { "送审原稿未能保存到手机" }
-        changes.value++
     }
 }

@@ -905,6 +905,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val topicCreator = _topicCreator.asStateFlow()
     private val _queuedTopic = MutableStateFlow<QueuedTopicNotice?>(null)
     val queuedTopic = _queuedTopic.asStateFlow()
+    private val _myTopicsRevision = MutableStateFlow(0L)
+    val myTopicsRevision = _myTopicsRevision.asStateFlow()
     fun dismissQueuedTopic() { _queuedTopic.value = null }
     private val _drafts = MutableStateFlow(DraftsUiState())
     val drafts = _drafts.asStateFlow()
@@ -5957,24 +5959,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         populateCreatorEmojis()
     }
 
-    fun editPendingTopicCopy(owner: Long, key: String) {
-        if (owner <= 0 || owner != store.currentUserId() || store.sessionChanging || _accounts.value.switching || _topicCreator.value.open) return
+    private val copyTopicLock = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun editPendingTopicCopy(owner: Long, key: String) {
+        val generation = accountScopeGeneration
+        fun current() = owner > 0 && owner == store.currentUserId() && generation == accountScopeGeneration &&
+            !store.sessionChanging && !_accounts.value.switching && !_topicCreator.value.open
+        if (!current() || !copyTopicLock.tryLock()) return
         try {
-            val source = container.pendingTopics.entries(owner).firstOrNull { it.key == key && it.listed } ?: return
-            val existing = accountDraftStore.get(owner, source.copyDraftKey)
-            val draft = existing?.content ?: source.draft
-            val media = existing?.media ?: source.media
-            val base = TopicCreatorUiState(open = true, draftKey = source.copyDraftKey, title = draft.title,
-                raw = if (existing == null) source.editorRaw else draft.raw, tags = draft.tags,
-                categoryId = resolveCreatableCategoryId(draft.categoryId), attachments = media,
-                sequence = existing?.sequence ?: 0L)
-            if (existing == null) accountDraftStore.put(owner, LocalSyncedDraft(source.copyDraftKey,
-                draft.copy(categoryId = base.categoryId), dirty = true, updatedAt = System.currentTimeMillis(), media = media))
+            val seed = withContext(Dispatchers.IO) {
+                val source = container.pendingTopics.entries(owner).firstOrNull { it.key == key && it.listed } ?: return@withContext null
+                source to accountDraftStore.get(owner, source.copyDraftKey)
+            }
+            if (!current()) return
+            if (seed == null) {
+                Toast.makeText(getApplication(), "这篇话题已不在待审核列表中", Toast.LENGTH_SHORT).show(); return
+            }
+            val (source, existing) = seed
+            val category = resolveCreatableCategoryId((existing?.content ?: source.draft).categoryId)
+            val base = pendingTopicEditor(source, existing, category)
+            if (existing == null) withContext(Dispatchers.IO) {
+                accountDraftStore.put(owner, LocalSyncedDraft(source.copyDraftKey, source.draft.copy(categoryId = category),
+                    dirty = true, updatedAt = System.currentTimeMillis(), media = base.attachments))
+            }
+            if (!current()) return
             _topicCreator.value = base.copy(savedSnapshot = base.currentSnapshot)
             if (!_categories.value.loaded && !_categories.value.loading) loadCategories()
             ensureTopicCreatorCategoryPermissions()
             populateCreatorEmojis()
-        } catch (_: Exception) { Toast.makeText(getApplication(), "无法打开手机草稿，请稍后再试", Toast.LENGTH_LONG).show() }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { if (current()) Toast.makeText(getApplication(), "无法打开手机草稿，请稍后再试", Toast.LENGTH_LONG).show() }
+        finally { copyTopicLock.unlock() }
     }
 
     private fun cacheSelectedDraft(draft: DraftItem): Boolean = try {
@@ -6243,6 +6258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         draftKey = publishKey,
                     ) }
                     if (!sameEditor()) return@launch
+                    _myTopicsRevision.value++
                     when (result) {
                         is PostResult.Success -> {
                             val newTopicId = result.post.topicId ?: 0L

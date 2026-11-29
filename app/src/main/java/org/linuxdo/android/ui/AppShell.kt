@@ -704,6 +704,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
     val drafts by viewModel.drafts.collectAsStateWithLifecycle()
     val accountState by viewModel.accounts.collectAsStateWithLifecycle()
     val queuedTopic by viewModel.queuedTopic.collectAsStateWithLifecycle()
+    val myTopicsRevision by viewModel.myTopicsRevision.collectAsStateWithLifecycle()
     fun openMyTopics() {
         val username = state.username?.takeIf(String::isNotBlank) ?: return
         if (!accountState.switching) stack.push(Route.UserProfile(username, openTopics = true))
@@ -1567,6 +1568,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                                         username = profileUsername,
                                         active = active,
                                         openTopics = profileRoute?.openTopics == true,
+                                        topicsRevision = myTopicsRevision,
                                         onEditPending = viewModel::editPendingTopicCopy,
                                         accountState = accountState,
                                         onAddAccount = viewModel::addAccount,

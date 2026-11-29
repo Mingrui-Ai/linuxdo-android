@@ -30,10 +30,10 @@ internal data class ReviewSectionState(val rows: List<PendingTopic> = emptyList(
 
 /** 只在本人可见的「话题」页读取一次；刷新读失败时保留手机原稿，不将失败解释成空队列。 */
 @Composable
-internal fun rememberReviewSection(username: String, owner: Long, generation: Long, active: Boolean, refresh: Int): ReviewSectionState {
+internal fun rememberReviewSection(username: String, owner: Long, generation: Long, active: Boolean, refresh: Int, topicsRevision: Long): ReviewSectionState {
     val container = (LocalContext.current.applicationContext as App).container
     var result by remember(username, owner, generation) { mutableStateOf(ReviewSectionState()) }
-    LaunchedEffect(username, owner, generation, active, refresh) {
+    LaunchedEffect(username, owner, generation, active, refresh, topicsRevision) {
         if (!active || owner <= 0) return@LaunchedEffect
         val session = container.sessionStore
         fun same() = !session.sessionChanging && session.currentUserId() == owner && session.sessionGeneration == generation

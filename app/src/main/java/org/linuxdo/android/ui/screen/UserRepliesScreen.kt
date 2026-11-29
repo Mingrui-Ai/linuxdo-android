@@ -342,7 +342,8 @@ fun UserProfileScreen(
     username: String,
     initialTab: UserProfileTab = UserProfileTab.Summary,
     ownProfileActive: Boolean = false,
-    onEditPending: ((Long, String) -> Unit)? = null,
+    topicsRevision: Long = 0,
+    onEditPending: (suspend (Long, String) -> Unit)? = null,
     initialAvatarUrl: String? = null,
     initialStaticAvatarUrl: String? = null,
     onOpenTopic: (Long, String, Int?) -> Unit,
@@ -432,7 +433,7 @@ fun UserProfileScreen(
     var retryTrigger by remember(username, selectedTab) { mutableIntStateOf(0) }
     var reviewRetry by remember(username) { mutableIntStateOf(0) }
     val reviews = if (onEditPending != null && selectedProfileTab == UserProfileTab.Topics && accountId > 0)
-        rememberReviewSection(username, accountId, accountGeneration, ownProfileActive, refreshGeneration + reviewRetry)
+        rememberReviewSection(username, accountId, accountGeneration, ownProfileActive, refreshGeneration + reviewRetry, topicsRevision)
     else ReviewSectionState()
     var loadMoreJob by remember(username, selectedTab) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
@@ -482,9 +483,11 @@ fun UserProfileScreen(
         onDispose { loadMoreJob?.cancel() }
     }
 
-    LaunchedEffect(username, selectedTab, retryTrigger, refreshGeneration) {
+    val visibleTopicsRevision = topicsRevision.takeIf { ownProfileActive && selectedProfileTab == UserProfileTab.Topics }
+    LaunchedEffect(username, selectedTab, retryTrigger, refreshGeneration, visibleTopicsRevision) {
         val generation = refreshGeneration
         val currentTab = tabEntries[selectedTab]
+        if (onEditPending != null && currentTab == UserProfileTab.Topics && !ownProfileActive) return@LaunchedEffect
         if (repo == null) { contentCompleted = generation; return@LaunchedEffect }
         loadMoreJob?.cancel()
         if (currentTab == UserProfileTab.Summary) return@LaunchedEffect
@@ -803,7 +806,7 @@ fun UserProfileScreen(
                     modifier = Modifier.fillMaxSize().scrollListBars(listState),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
                 ) {
-                    pendingTopicItems(reviews, { onEditPending?.invoke(accountId, it) }, { reviewRetry++ })
+                    pendingTopicItems(reviews, { key -> coroutineScope.launch { onEditPending?.invoke(accountId, key) } }, { reviewRetry++ })
                     if (items.isEmpty() && reviews.hasContent && error != null) item("published:error") {
                         TextButton(onClick = { retryTrigger++ }) { Text("已发布话题加载失败，点击重试") }
                     }
