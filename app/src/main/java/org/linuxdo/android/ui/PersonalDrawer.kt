@@ -64,6 +64,7 @@ internal sealed interface PersonalDrawerAction {
     data object Bookmarks : PersonalDrawerAction
     data object History : PersonalDrawerAction
     data object Drafts : PersonalDrawerAction
+    data object MyTopics : PersonalDrawerAction
     data object Following : PersonalDrawerAction
     data object Badges : PersonalDrawerAction
     data object Level : PersonalDrawerAction
@@ -263,6 +264,7 @@ internal fun PersonalDrawerContent(
                         DrawerQuickAction("草稿箱", Icons.Default.Edit, Modifier.weight(1f)) { onAction(PersonalDrawerAction.Drafts) }
                         DrawerQuickAction("我的关注", Icons.Default.Person, Modifier.weight(1f)) { onAction(PersonalDrawerAction.Following) }
                     }
+                    if (loggedIn) DrawerSubRow("我的话题", Icons.Default.List) { onAction(PersonalDrawerAction.MyTopics) }
                 }
             }
 

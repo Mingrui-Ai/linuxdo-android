@@ -703,6 +703,15 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
     }
     val drafts by viewModel.drafts.collectAsStateWithLifecycle()
     val accountState by viewModel.accounts.collectAsStateWithLifecycle()
+    val queuedTopic by viewModel.queuedTopic.collectAsStateWithLifecycle()
+    fun openMyTopics() {
+        val username = state.username?.takeIf(String::isNotBlank) ?: return
+        if (!accountState.switching) stack.push(Route.UserProfile(username, openTopics = true))
+    }
+    queuedTopic?.takeIf { it.owner == accountState.activeUserId && !accountState.switching }?.let { notice ->
+        org.linuxdo.android.ui.screen.QueuedTopicSheet(notice,
+            onTopics = { viewModel.dismissQueuedTopic(); openMyTopics() }, onDismiss = viewModel::dismissQueuedTopic)
+    }
     val profileEditRevision by ProfileEditorUpdates.revision.collectAsStateWithLifecycle()
     LaunchedEffect(profileEditRevision) { if (profileEditRevision > 0) viewModel.refreshAccounts() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -994,6 +1003,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
             val username = state.username
             when (action) {
                 PersonalDrawerAction.Profile -> if (username != null) stack.push(Route.Profile)
+                PersonalDrawerAction.MyTopics -> openMyTopics()
                 PersonalDrawerAction.Bookmarks -> if (username != null) stack.push(Route.UserTopics(username, "我的收藏", true))
                 PersonalDrawerAction.History -> stack.push(Route.BrowsingHistory)
                 PersonalDrawerAction.Drafts -> stack.push(Route.Drafts)
@@ -1556,6 +1566,8 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                                     ProfileScreen(
                                         username = profileUsername,
                                         active = active,
+                                        openTopics = profileRoute?.openTopics == true,
+                                        onEditPending = viewModel::editPendingTopicCopy,
                                         accountState = accountState,
                                         onAddAccount = viewModel::addAccount,
                                         onOpenTopic = { id, title, post -> stack.push(Route.TopicDetail(id, title, post)) },
@@ -1973,6 +1985,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                         },
                         onClose = viewModel::closeTopicCreator,
                         onClearNotice = viewModel::clearTopicCreatorNotice,
+                        onViewTopics = { viewModel.closeTopicCreator(); openMyTopics() },
                     )
                 }
                 }

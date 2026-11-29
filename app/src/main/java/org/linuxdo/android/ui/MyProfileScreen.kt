@@ -15,6 +15,8 @@ fun ProfileScreen(
     username: String?,
     active: Boolean,
     accountState: AccountUiState,
+    openTopics: Boolean,
+    onEditPending: (Long, String) -> Unit,
     onAddAccount: () -> Unit,
     onOpenTopic: (Long, String, Int?) -> Unit,
     onOpenUser: (String) -> Unit,
@@ -48,6 +50,9 @@ fun ProfileScreen(
         }
         UserProfileScreen(
             username = username,
+            initialTab = if (openTopics) UserProfileTab.Topics else UserProfileTab.Summary,
+            ownProfileActive = active,
+            onEditPending = onEditPending,
             initialAvatarUrl = avatarUrlOf(account?.avatarTemplate, account?.animatedAvatar, 160, username),
             initialStaticAvatarUrl = avatarUrlOf(account?.avatarTemplate, size = 160),
             onOpenTopic = onOpenTopic,

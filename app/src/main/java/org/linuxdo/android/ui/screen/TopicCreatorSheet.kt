@@ -61,6 +61,7 @@ internal fun TopicCreatorSheet(
     onSubmit: () -> Unit,
     onClose: () -> Unit,
     onClearNotice: () -> Unit,
+    onViewTopics: () -> Unit,
 ) {
     val colors = IosTheme.colors
     val keyboard = LocalSoftwareKeyboardController.current
@@ -223,8 +224,11 @@ internal fun TopicCreatorSheet(
             }
         }
         val status = state.error ?: state.notice
+        if (state.draftKey.startsWith("new_topic_copy_") && !expanded) Text("正在编辑新话题副本。发布副本不会更改原来的送审帖。",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = IosTheme.type.footnote, color = colors.secondaryLabel)
         if (status != null) Text(status, modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
             style = IosTheme.type.footnote, color = if (state.error != null) colors.destructive else colors.secondaryLabel)
+        if (state.resultUnconfirmed && !state.isReplyDraft) androidx.compose.material3.TextButton(onClick = { flushEditor(); onViewTopics() }) { Text("查看我的话题") }
         if (!preview) ExpandedMarkdownToolbar(
             enabled = !busy, allowPoll = true, editor = editor, openSub = subToolbar,
             onToggleSub = { subToolbar = if (subToolbar == it) null else it }, onCloseSub = { subToolbar = null },

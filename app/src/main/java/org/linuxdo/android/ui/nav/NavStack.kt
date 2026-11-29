@@ -36,6 +36,7 @@ sealed interface Route : Serializable {
         val username: String,
         val initialAvatarUrl: String? = null,
         val initialStaticAvatarUrl: String? = null,
+        val openTopics: Boolean = false,
     ) : Route
 }
 

@@ -340,6 +340,9 @@ enum class UserProfileTab(val label: String, val filter: String?) {
 @Composable
 fun UserProfileScreen(
     username: String,
+    initialTab: UserProfileTab = UserProfileTab.Summary,
+    ownProfileActive: Boolean = false,
+    onEditPending: ((Long, String) -> Unit)? = null,
     initialAvatarUrl: String? = null,
     initialStaticAvatarUrl: String? = null,
     onOpenTopic: (Long, String, Int?) -> Unit,
@@ -386,7 +389,7 @@ fun UserProfileScreen(
     val profileAvatarUrl = avatarUrlOf(userCard?.avatarTemplate, userCard?.animatedAvatar,
         size = 64, username = username) ?: initialAvatarUrl ?: initialStaticAvatarUrl
     var selectedProfileTab by androidx.compose.runtime.key("profile-tab-by-name") {
-        rememberSaveable(username) { mutableStateOf(UserProfileTab.Summary) }
+        rememberSaveable(username, initialTab) { mutableStateOf(initialTab) }
     }
     val selectedTab = selectedProfileTab.ordinal
     var refreshGeneration by remember(username) { mutableIntStateOf(0) }
@@ -427,6 +430,10 @@ fun UserProfileScreen(
     var beforeBoostId by remember(username, selectedTab) { mutableStateOf<Long?>(null) }
     var beforeReactionId by remember(username, selectedTab) { mutableStateOf<Long?>(null) }
     var retryTrigger by remember(username, selectedTab) { mutableIntStateOf(0) }
+    var reviewRetry by remember(username) { mutableIntStateOf(0) }
+    val reviews = if (onEditPending != null && selectedProfileTab == UserProfileTab.Topics && accountId > 0)
+        rememberReviewSection(username, accountId, accountGeneration, ownProfileActive, refreshGeneration + reviewRetry)
+    else ReviewSectionState()
     var loadMoreJob by remember(username, selectedTab) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     var items by remember(username, selectedTab) { mutableStateOf<List<UserReplyItem>>(emptyList()) }
@@ -758,9 +765,9 @@ fun UserProfileScreen(
                 }
             }
         } else {
-            if (loading && items.isEmpty()) {
+            if (loading && items.isEmpty() && !reviews.hasContent) {
                 IosLoadingBox(Modifier.fillMaxSize())
-            } else if (error != null && items.isEmpty()) {
+            } else if (error != null && items.isEmpty() && !reviews.hasContent) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(error ?: "加载失败", color = IosTheme.colors.secondaryLabel)
@@ -768,7 +775,7 @@ fun UserProfileScreen(
                         TextButton(onClick = { retryTrigger++ }) { Text("重试") }
                     }
                 }
-            } else if (!loading && items.isEmpty()) {
+            } else if (!loading && items.isEmpty() && !reviews.hasContent) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -796,6 +803,11 @@ fun UserProfileScreen(
                     modifier = Modifier.fillMaxSize().scrollListBars(listState),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
                 ) {
+                    pendingTopicItems(reviews, { onEditPending?.invoke(accountId, it) }, { reviewRetry++ })
+                    if (items.isEmpty() && reviews.hasContent && error != null) item("published:error") {
+                        TextButton(onClick = { retryTrigger++ }) { Text("已发布话题加载失败，点击重试") }
+                    }
+                    if (items.isEmpty() && reviews.hasContent && loading) item("published:loading") { IosLoadingBox() }
                     items(items, key = { it.id }) { item ->
                         UserReplyCard(
                             item = item,
