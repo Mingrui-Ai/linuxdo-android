@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.linuxdo.android.Config
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -1031,7 +1032,7 @@ data class DraftItem(
 
 sealed class PostResult {
     data class Success(val post: Post) : PostResult()
-    data object Enqueued : PostResult()
+    data class Enqueued(val reviewId: Long?) : PostResult()
 
     companion object {
         fun decode(response: JsonElement, json: Json): PostResult {
@@ -1039,7 +1040,10 @@ sealed class PostResult {
                 ?: error("提交结果无法确认，请先检查回复是否已发布")
             val action = (root["action"] as? JsonPrimitive)?.contentOrNull
             val queued = (root["queued"] as? JsonPrimitive)?.booleanOrNull == true
-            if (action == "enqueued" || root["pending_post"] is JsonObject || queued) return Enqueued
+            val pending = root["pending_post"] as? JsonObject
+            if (action == "enqueued" || pending != null || queued) {
+                return Enqueued((pending?.get("id") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 })
+            }
             return Success(json.decodeFromJsonElement(Post.serializer(), root))
         }
     }
@@ -1460,6 +1464,7 @@ object UploadLimits {
 }
 
 /** 一次上传的结果。short_url 是 Discourse 的内部短链,要原样写进正文 raw。 */
+@Serializable
 data class UploadedFile(
     val id: Long? = null,
     val shortUrl: String,
@@ -1478,6 +1483,7 @@ data class UploadedFile(
  * 待提交或已上传的附件媒体信息。
  * 用户在发帖/评论时先原样预览缩略图与卡片，确认无误并在提交/保存草稿时自动转化为 Markdown 编码。
  */
+@Serializable
 data class AttachedMedia(
     val id: String = java.util.UUID.randomUUID().toString(),
     val name: String,

@@ -2285,6 +2285,9 @@ class TopicRepository(
         mutate("/follow/${encode(username)}", method)
     }
 
+    suspend fun ownPendingTopics(username: String, userId: Long, generation: Long): List<PendingTopic> =
+        decodePendingTopics(profileEditorRead("/posts/${encode(username)}/pending.json", userId, generation), userId)
+
     suspend fun fetchUserNotificationSettings(username: String, userId: Long, generation: Long): UserNotificationSettings {
         require(userId > 0) { "请先登录" }
         val root = profileEditorRead("/u/${encode(username)}/card.json", userId, generation)
