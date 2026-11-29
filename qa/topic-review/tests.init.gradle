@@ -1,0 +1,6 @@
+// Adds the offline fixture to the test APK only.
+gradle.beforeProject { project ->
+    if (project.path == ':app') project.pluginManager.withPlugin('com.android.application') {
+        project.extensions.getByName('android').sourceSets.getByName('androidTest').java.srcDir(new File(project.rootDir, 'qa/topic-review/src'))
+    }
+}
