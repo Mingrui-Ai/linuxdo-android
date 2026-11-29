@@ -4334,6 +4334,10 @@ private fun BoostSheet(
         val canDock = !busy && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && hostView.hasWindowFocus()
         if (imeVisible) docked = false
         if (dockImeState.update(imeVisible, canDock)) {
+            if (!org.linuxdo.android.ui.design.keepComposerAfterKeyboardHide(textFieldValue.text)) {
+                dismiss()
+                return@LaunchedEffect
+            }
             textFieldValue.text.takeIf { it != draft }?.let(onDraftChange)
             docked = true
         }

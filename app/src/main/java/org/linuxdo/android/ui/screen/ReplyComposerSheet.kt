@@ -249,11 +249,17 @@ internal fun MarkdownComposerSheet(
         onDispose { onDockedHeightChange(0) }
     }
     LaunchedEffect(imeVisible, busy, isPreview, showLinkDialog, showPollDialog, previewGallery, pickingAttachment, lifecycleState) {
-        val canDock = dockOnKeyboardHide && !submitting && !loadingDraft && !isPreview && !showLinkDialog && !showPollDialog &&
+        val canDock = dockOnKeyboardHide && !busy && !isPreview && !showLinkDialog && !showPollDialog &&
             previewGallery == null && !pickingAttachment && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && hostView.hasWindowFocus()
         if (imeVisible) docked = false
         if (dockImeState.update(imeVisible, canDock)) {
-            editorView?.exportToMarkdown()?.takeIf { it != draft }?.let(onDraftChange)
+            val currentRaw = editorView?.exportToMarkdown() ?: draft
+            if (!org.linuxdo.android.ui.design.keepComposerAfterKeyboardHide(
+                    currentRaw, attachments.isNotEmpty(), submissionAttempted, error != null)) {
+                dismiss()
+                return@LaunchedEffect
+            }
+            currentRaw.takeIf { it != draft }?.let(onDraftChange)
             docked = true
             isFullScreen = false
             expandedTab = ComposerExpandedTab.Edit
