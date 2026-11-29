@@ -1238,7 +1238,7 @@ fun ChatRoomScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 36.dp)
+                                .heightIn(min = 36.dp, max = 152.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(IosTheme.colors.fieldBackground)
                                 .clickable(enabled = state.sendingChannelId == null) {
@@ -1255,12 +1255,12 @@ fun ChatRoomScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = if (draft.isEmpty()) "发送消息… 支持 Markdown" else draft.replace('\n', ' '),
+                                    text = if (draft.isEmpty()) "发送消息… 支持 Markdown" else draft,
                                     style = TextStyle(
                                         fontSize = 14.5.sp,
                                         color = if (draft.isEmpty()) IosTheme.colors.tertiaryLabel else IosTheme.colors.label,
                                     ),
-                                    maxLines = 1,
+                                    maxLines = 6,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )

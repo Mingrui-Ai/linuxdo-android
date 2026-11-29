@@ -4423,7 +4423,7 @@ private fun BoostSheet(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 32.dp, max = if (docked) 72.dp else 96.dp)
+                        .heightIn(min = 32.dp, max = 96.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 5.dp),
                     contentAlignment = Alignment.CenterStart,

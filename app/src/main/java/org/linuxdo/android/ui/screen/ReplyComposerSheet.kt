@@ -220,7 +220,7 @@ internal fun MarkdownComposerSheet(
 
     var editorView by remember(sessionKey) { mutableStateOf<RichMarkdownEditorView?>(null) }
     var editorContentHeight by remember(sessionKey) { mutableIntStateOf(0) }
-    val compactEditorHeight = with(LocalDensity.current) { editorContentHeight.toDp().coerceIn(48.dp, if (docked) 72.dp else 152.dp) }
+    val compactEditorHeight = with(LocalDensity.current) { editorContentHeight.toDp().coerceIn(48.dp, 152.dp) }
     var pickingAttachment by remember { mutableStateOf(false) }
 
     val isPreview = isFullScreen && expandedTab == ComposerExpandedTab.Preview
