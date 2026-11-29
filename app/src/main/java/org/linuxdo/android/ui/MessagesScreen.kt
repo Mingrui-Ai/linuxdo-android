@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -143,6 +144,19 @@ internal fun MessagesScreen(
     var dmFilter by rememberSaveable { mutableStateOf(DirectMessageFilter.All) }
     var channelFilter by rememberSaveable { mutableStateOf(ChannelListFilter.All) }
     var showNewDmSheet by rememberSaveable { mutableStateOf(false) }
+    val notificationList = rememberLazyListState()
+    val listBars = LocalListBars.current
+
+    fun selectNotificationFilter(target: NotificationFilter) {
+        // 在数据替换前清除旧首条的 key 锚点，包括重复点击当前分类。
+        notificationList.requestScrollToItem(0)
+        listBars?.value = true
+        onFilter(target)
+    }
+    LaunchedEffect(filter) {
+        notificationList.requestScrollToItem(0)
+        if (active && section == MessageSection.Notifications) listBars?.value = true
+    }
 
     LaunchedEffect(showSearch) {
         if (!showSearch) searchQuery = ""
@@ -365,7 +379,7 @@ internal fun MessagesScreen(
                                             label = tab.label,
                                             selected = filter == tab,
                                             showDot = tabUnread,
-                                            onClick = { onFilter(tab) },
+                                            onClick = { selectNotificationFilter(tab) },
                                         )
                                     }
                                 }
@@ -459,6 +473,7 @@ internal fun MessagesScreen(
                         }
                     }
                     NotificationList(
+                        list = notificationList,
                         state = pageState,
                         active = active && section == MessageSection.Notifications,
                         scrollToTopRequest = if (section == MessageSection.Notifications) scrollToTopRequest else 0,
@@ -701,6 +716,7 @@ internal fun shouldSnapListToHeadOnHeadChange(
 
 @Composable
 private fun NotificationList(
+    list: LazyListState,
     state: ProfileUiState,
     active: Boolean,
     scrollToTopRequest: Int,
@@ -711,7 +727,6 @@ private fun NotificationList(
     onOpenUser: (String) -> Unit,
     searchQuery: String,
 ) {
-    val list = rememberLazyListState()
     var refreshRequested by remember { mutableStateOf(false) }
     LaunchedEffect(state.loading) { if (!state.loading) refreshRequested = false }
     ScrollToTopOnRequest(list, scrollToTopRequest)
@@ -724,7 +739,7 @@ private fun NotificationList(
                 entry.subtitle.contains(cleanQuery, ignoreCase = true)
         }
     }
-    LaunchedEffect(cleanQuery) { list.scrollToItem(0) }
+    LaunchedEffect(cleanQuery) { list.requestScrollToItem(0) }
     // 后台轮询或进入消息页刷新在列表头部插入新通知时，防止 LazyColumn 继续锚定旧首条而把新通知顶出视口上方。
     val currentHeadId = entries.firstOrNull()?.id
     var lastHeadId by remember { mutableStateOf<String?>(null) }
@@ -744,7 +759,7 @@ private fun NotificationList(
             wasInactive = !active || enteringForeground,
         )
         if (headChanged || headChangedWhileAway || (enteringForeground && entries.firstOrNull()?.unread == true && isNearTop)) {
-            list.scrollToItem(0)
+            list.requestScrollToItem(0)
         }
         lastHeadId = currentHeadId
         if (active) {
