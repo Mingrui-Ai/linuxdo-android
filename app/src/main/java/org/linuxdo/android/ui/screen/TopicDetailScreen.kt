@@ -5212,12 +5212,16 @@ private fun rememberLinkedImageOpener(): (CookedBlock.Picture) -> Unit {
     val context = LocalContext.current
     val openTopic = LocalOpenTopic.current
     val openUrl = LocalOpenExternalUrl.current
-    return remember(context, openTopic, openUrl) {
+    val nativeLink = org.linuxdo.android.ui.nav.LocalNativeForumLink.current
+    return remember(context, openTopic, openUrl, nativeLink) {
         { picture ->
             picture.linkUrl?.let { link ->
                 val topic = parseInternalTopicUrl(link)
+                val nativeTarget = nativeLink(link)
                 if (topic != null && openTopic != null) {
                     openTopic(topic.topicId, "话题 #${topic.topicId}", topic.postNumber)
+                } else if (nativeTarget != null) {
+                    nativeTarget()
                 } else if (shouldOpenInAppBrowser(link)) {
                     openUrl(normalizeInAppTargetUrl(link) ?: link)
                 } else {
@@ -5959,13 +5963,14 @@ private fun OneboxCard(onebox: CookedBlock.Onebox) {
     val scope = rememberCoroutineScope()
     val openTopic = LocalOpenTopic.current
     val openUrl = LocalOpenExternalUrl.current
+    val nativeTarget = org.linuxdo.android.ui.nav.LocalNativeForumLink.current(onebox.url)
     val view = LocalView.current
     val pageActive = LocalPostPageActive.current
     val internalTopic = remember(onebox.url) { parseInternalTopicUrl(onebox.url) }
     val isAttachmentOnebox = remember(onebox.url) { isDownloadableAttachmentUrl(onebox.url) }
-    val canPreview = remember(onebox.url, isAttachmentOnebox) {
+    val canPreview = remember(onebox.url, isAttachmentOnebox, nativeTarget != null) {
         val scheme = runCatching { Uri.parse(onebox.url).scheme?.lowercase() }.getOrNull()
-        (scheme == "http" || scheme == "https") && internalTopic == null && !isAttachmentOnebox
+        (scheme == "http" || scheme == "https") && internalTopic == null && nativeTarget == null && !isAttachmentOnebox
     }
     val miniAppBadgeLabel = remember(onebox.url) { miniAppBadgeLabelForUrl(onebox.url) }
     val isMiniAppOnebox = miniAppBadgeLabel != null
@@ -5996,6 +6001,8 @@ private fun OneboxCard(onebox: CookedBlock.Onebox) {
                         onebox.title.ifBlank { "话题 #${internalTopic.topicId}" },
                         internalTopic.postNumber,
                     )
+                } else if (nativeTarget != null) {
+                    nativeTarget()
                 } else if (shouldOpenInAppBrowser(onebox.url)) {
                     openUrl(normalizeInAppTargetUrl(onebox.url) ?: onebox.url)
                 } else {

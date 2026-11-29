@@ -1837,6 +1837,14 @@ fun InAppBrowserSheet(
     injectCss: String? = null,
     preferNativeMail: Boolean = false,
 ) {
+    val nativeTarget = org.linuxdo.android.ui.nav.LocalNativeForumLink.current(url)
+    if (nativeTarget != null) {
+        LaunchedEffect(url) {
+            onDismiss()
+            nativeTarget()
+        }
+        return
+    }
     val context = LocalContext.current
     val openMode = rememberMiniAppOpenMode()
     val library = rememberMiniAppLibrary()

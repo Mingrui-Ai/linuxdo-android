@@ -1033,6 +1033,9 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
     }
     val boardSwipe = Modifier.boundedTabSwipe(MainTab.primaryTabs.indexOf(selected), MainTab.primaryTabs.size,
         enabled = browsing && isMainTabRoot && !contentObscured) { selectBoard(MainTab.primaryTabs[it]) }
+    org.linuxdo.android.ui.nav.ProvideNativeForumNavigation(stack, categories.items, onDirectory = { tags ->
+        viewModel.setCategorySubTab(if (tags) CategorySectionTab.TAGS else CategorySectionTab.CATEGORIES)
+    }) {
     PersonalDrawerHost(
         drawerState = drawerState,
         gesturesEnabled = drawerVisible && !showDrawerAccounts && !showDrawerScore && browsing && !accountState.switching,
@@ -2201,6 +2204,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                 },
             )
         }
+    }
     }
 }
 
