@@ -336,7 +336,7 @@ class TopicRepository(
         return try {
             read().also { checkSiteSession(userId, generation) }
         } catch (limited: RateLimitException) {
-            if (limited.retryAfterMs !in 1L..15_000L) throw limited
+            if (limited.alreadyRecorded || limited.retryAfterMs !in 1L..15_000L) throw limited
             delay(limited.retryAfterMs)
             checkSiteSession(userId, generation)
             read().also { checkSiteSession(userId, generation) }
@@ -396,7 +396,7 @@ class TopicRepository(
         )
     }
 
-    /** 主站速率型 429 挑战：递增冷却 + 轻提示，凭据保留。 */
+    /** 带挑战标记的主站 429：递增冷却并保留凭据，不能承诺等待后自动恢复。 */
     private fun enterChallenge429Cooldown(
         path: String,
         retryAfterSeconds: Long?,
@@ -425,7 +425,7 @@ class TopicRepository(
         if (remaining <= 0L) {
             diagnostics.log("429 速率挑战迟到旧响应: $path，已恢复或跨会话，不重开冷却")
         } else {
-            diagnostics.log("429 速率挑战(第 $streak 次): $path，保留 cf_clearance，递增冷却 ${(remaining + 999L) / 1_000L}s 后自愈")
+            diagnostics.log("429 挑战响应(第 $streak 次): $path，保留凭据，至少等待 ${(remaining + 999L) / 1_000L}s；挑战原因未知")
         }
         return RateLimitException(
             retryAfterMs = remaining,
@@ -469,8 +469,14 @@ class TopicRepository(
             return ex.retryAfterMs
         }
         if (challenged && status in listOf(403, 503)) {
-            ApiQuotaPool.onServerRateLimited(60_000L, cfChallenge = true)
-            return 60_000L
+            val waitMs = maxOf(60_000L, HttpHeaderUtils.rateLimitCooldownMs(retryAfterSeconds, 0L))
+            ApiQuotaPool.onServerRateLimited(waitMs, cfChallenge = true)
+            return waitMs
+        }
+        if (status == 503 && (retryAfterSeconds ?: 0L) > 0L) {
+            val waitMs = HttpHeaderUtils.rateLimitCooldownMs(retryAfterSeconds, 0L)
+            ApiQuotaPool.deferAutomaticRequestsFor(waitMs)
+            return waitMs
         }
         return 0L
     }
@@ -589,7 +595,7 @@ class TopicRepository(
 
     /** 与网页 /my/activity/read 共用的账号已读列表，按服务端最近访问顺序分页。 */
     suspend fun fetchReadHistory(page: Int = 0): TopicPage =
-        toPage(json.decodeFromString(request("/read.json?page=$page", present = false)), awaitCategories = false)
+        toPage(json.decodeFromString(request("/read.json?page=$page", retryAllowed = false)), awaitCategories = false)
 
     suspend fun fetchLatest(page: Int, awaitCategories: Boolean = true, present: Boolean = true): TopicPage =
         fetchFeed(HomeFeedType.Latest, page, awaitCategories, present = present)
@@ -3048,13 +3054,11 @@ class TopicRepository(
         UploadLimits.rejectReason(fileName, bytes.size.toLong())?.let { throw LoginRejectedException(it) }
         var revalidated = false
         var csrfRefreshed = false
-        var rateLimitRetried = false
         var authRestored = false
         while (true) {
             beforeAttempt()
             checkWriteSession(expectedUserId, expectedGeneration)
             val csrf = obtainCsrf(forceRefresh = csrfRefreshed)
-            var roundSnapshot = currentRateLimitRound()
             val result = postGate.withLock {
                 throttlePost(burst = true)
                 checkWriteSession(expectedUserId, expectedGeneration)
@@ -3064,7 +3068,6 @@ class TopicRepository(
                 try {
                     checkWriteSession(expectedUserId, expectedGeneration)
                     beforeAttempt()
-                    roundSnapshot = ticket.round
                     val transport = transportProvider()
                     transport.upload(
                         "/uploads.json", csrf, fileName, mimeType, bytes,
@@ -3073,36 +3076,16 @@ class TopicRepository(
                             put("synchronous", "true")
                             if (uploadType == "avatar") put("user_id", expectedUserId.toString())
                         },
-                    ).also { status = it.status }
+                    ).also { response ->
+                        status = response.status
+                        diagnostics.recordStatus(transport.name, status, "/uploads.json")
+                        if (status == 429) throw writeRateLimitError("/uploads.json", response, ticket.round, expectedGeneration)
+                    }
                 } finally {
                     lastPostRequestAt = SystemClock.elapsedRealtime()
-                    if (status == 429) releaseInFlight(ticket) else settleWriteTicket(ticket, status, sessionStore)
+                    settleWriteTicket(ticket, status, sessionStore)
+                    checkWriteSession(expectedUserId, expectedGeneration)
                 }
-            }
-            val receivedAt = result.receivedAtElapsedMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
-            try {
-                checkWriteSession(expectedUserId, expectedGeneration)
-                diagnostics.recordStatus(transportProvider().name, result.status, "/uploads")
-                if (result.status == 429) {
-                    val cfChallenge = isCfChallengeBody(result.body)
-                    val cooldownEx = enterRateLimitCooldown(
-                        path = "/uploads.json",
-                        retryAfterSeconds = result.retryAfterSeconds,
-                        cfChallenge = cfChallenge,
-                        requestRound = roundSnapshot,
-                        requestGeneration = expectedGeneration ?: -1L,
-                        receivedAtElapsedMs = receivedAt,
-                    )
-                    val waitSec = result.retryAfterSeconds ?: 3L
-                    if (!cfChallenge && !rateLimitRetried && waitSec in 1L..AUTO_RETRY_MAX_WAIT_SECONDS) {
-                        rateLimitRetried = true
-                        delay(waitSec * 1_000L)
-                        continue
-                    }
-                    throw cooldownEx
-                }
-            } finally {
-                if (result.status == 429) releaseGetProbeForRound(roundSnapshot)
             }
             if (result.challenged) {
                 cachedCsrfToken = null
@@ -3119,6 +3102,7 @@ class TopicRepository(
             }
             if (result.status == 0) {
                 // 路径 B 的"不支持上传"也走这里,它把原因放在 body 里。
+                result.connectionFailure?.let { throw NetworkTimeoutException(it) }
                 throw result.body.takeIf { it.isNotBlank() && !it.startsWith("java.") }
                     ?.let { LoginRejectedException(it) } ?: NetworkTimeoutException()
             }
@@ -3257,17 +3241,7 @@ class TopicRepository(
             JsonObject(mapOf("id" to JsonPrimitive(postId))).toString())
     }
 
-    /**
-     * 发写请求。
-     *
-     * 被 CF 挑战时先静默重验证再重发一次,而不是直接把用户丢进全屏验证页 ——
-     * 看了半小时帖子点个赞刚好撞上 cf_clearance 过期,是很常见的。
-     *
-     * 重放是安全的:CF 的挑战是在边缘拦下的(cf-mitigated: challenge),源站压根没收到这个请求,
-     * 所以不存在"已经执行了又执行一次"。但**必须连 CSRF 一起重取** —— 重验证会在 WebView 里
-     * 重新加载首页,Discourse 可能借机换掉 _forum_session,旧 token 就失效了。
-     * 只重试一次,再挑战就交给用户出面。
-     */
+    /** 站内写操作串行发送，收到 429 即结束本次提交。 */
     private suspend fun mutate(
         path: String,
         method: String,
@@ -3281,13 +3255,11 @@ class TopicRepository(
         val expectedGeneration = sessionStore?.sessionGeneration
         var revalidated = false
         var csrfRefreshed = false
-        var rateLimitRetried = false
         var authRestored = false
         while (true) {
             checkWriteSession(expectedUserId, expectedGeneration)
             beforeAttempt()
             val csrf = obtainCsrf(forceRefresh = csrfRefreshed)
-            var roundSnapshot = currentRateLimitRound()
             val mainSite = requestHost(path) == Config.HOST
             val result = postGate.withLock {
                 throttlePost(burst = true)
@@ -3298,79 +3270,17 @@ class TopicRepository(
                 var status = -1
                 try {
                     checkWriteSession(expectedUserId, expectedGeneration)
-                    roundSnapshot = ticket?.round ?: currentRateLimitRound()
                     val transport = transportProvider()
-                    transport.write(path, method, body, csrf, contentType).also { status = it.status }
+                    transport.write(path, method, body, csrf, contentType).also { response ->
+                        status = response.status
+                        diagnostics.recordStatus(transport.name, status, path)
+                        if (status == 429) throw writeRateLimitError(path, response, ticket?.round ?: -1L, expectedGeneration, reactionToggle)
+                    }
                 } finally {
                     lastPostRequestAt = SystemClock.elapsedRealtime()
-                    // 429 由下方冷却逻辑按轮次结算探针，其余结果在这里结算。
-                    if (ticket != null) {
-                        if (status == 429) releaseInFlight(ticket) else settleWriteTicket(ticket, status, sessionStore)
-                    }
+                    if (ticket != null) settleWriteTicket(ticket, status, sessionStore)
+                    checkWriteSession(expectedUserId, expectedGeneration)
                 }
-            }
-            val receivedAt = result.receivedAtElapsedMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
-            try {
-                checkWriteSession(expectedUserId, expectedGeneration)
-                diagnostics.recordStatus(transportProvider().name, result.status, path)
-                if (result.status == 429) {
-                    val cfChallenge = ChallengeDetector.isChallenge429(result.status, result.cfMitigated, result.body) ||
-                        isCfChallengeBody(result.body)
-                    if (cfChallenge) {
-                        // 速率型挑战：凭据仍有效。仅在携带过期值时换新值重放，或当前无凭据(sent=-)时静默补签一次，否则递增冷却。
-                        // 服务端已给出等待时间时不换值重放、不补签，直接按截止时间冷却。
-                        val serverWait = (result.retryAfterSeconds ?: 0L) > 0L
-                        if (requestHost(path) == Config.HOST && !revalidated && !serverWait && sessionStore?.sessionChanging != true) {
-                            if (isCarriedClearanceStale(result.sentClearanceFp)) {
-                                cachedCsrfToken = null
-                                revalidated = true
-                                csrfRefreshed = true
-                                continue
-                            }
-                            if (result.sentClearanceFp == "-" && !isRateLimitCoolingDown() &&
-                                transportProvider().revalidate(path, "-", requestHost = Config.HOST)
-                            ) {
-                                cachedCsrfToken = null
-                                revalidated = true
-                                csrfRefreshed = true
-                                continue
-                            }
-                        }
-                        throw enterChallenge429Cooldown(
-                            path = path,
-                            retryAfterSeconds = result.retryAfterSeconds,
-                            sentClearanceFp = result.sentClearanceFp,
-                            requestRound = roundSnapshot,
-                            requestGeneration = expectedGeneration ?: -1L,
-                            receivedAtElapsedMs = receivedAt,
-                        )
-                    }
-                    // Discourse 的点赞额度属于帖子回应。全站请求限流和 Cloudflare 响应继续走原有冷却。
-                    if (reactionToggle && !result.challenged &&
-                        result.cfMitigated?.contains("challenge", ignoreCase = true) != true
-                    ) {
-                        val error = parseErrorBody(result.body)
-                        if ((error?.get("error_type") as? JsonPrimitive)?.contentOrNull == "rate_limit") {
-                            throw ReactionRateLimitException(error.serverErrorMessage() ?: "回应次数已达上限，请稍后重试")
-                        }
-                    }
-                    val cooldownEx = enterRateLimitCooldown(
-                        path = path,
-                        retryAfterSeconds = result.retryAfterSeconds,
-                        requestRound = roundSnapshot,
-                        requestGeneration = expectedGeneration ?: -1L,
-                        receivedAtElapsedMs = receivedAt,
-                    )
-                    val waitSec = result.retryAfterSeconds ?: 3L
-                    if (!rateLimitRetried && waitSec in 1L..AUTO_RETRY_MAX_WAIT_SECONDS) {
-                        rateLimitRetried = true
-                        delay(waitSec * 1_000L)
-                        continue
-                    }
-                    throw cooldownEx
-                }
-            } finally {
-                if (result.status == 429 && mainSite) releaseGetProbeForRound(roundSnapshot)
             }
             if (result.challenged || (result.status == 403 && ChallengeDetector.isChallenge(result.status, "", result.body))) {
                 if (requestHost(path) != Config.HOST) {
@@ -3398,7 +3308,7 @@ class TopicRepository(
                 notify403OrChallenged("mutate $path challenged")
                 throw NeedsInteractiveVerification("安全验证已过期，请完成人机验证", failedClearanceFp = result.sentClearanceFp)
             }
-            if (result.status == 0) throw NetworkTimeoutException()
+            if (result.status == 0) throw NetworkTimeoutException(result.connectionFailure)
             if ((result.status == 403 || result.status == 422) && !csrfRefreshed &&
                 (result.body.contains("BAD CSRF", ignoreCase = true) || result.body.contains("csrf", ignoreCase = true))
             ) {
@@ -3434,6 +3344,23 @@ class TopicRepository(
             }
             return result.body
         }
+    }
+
+    /** 写操作收到 429 后，在交还发送位置前登记冷却，重试由用户发起。 */
+    private fun writeRateLimitError(
+        path: String, result: TransportResult, round: Long, generation: Long?, reactionToggle: Boolean = false,
+    ): Exception {
+        val challenged = ChallengeDetector.isChallenge429(result.status, result.cfMitigated, result.body) || isCfChallengeBody(result.body)
+        if (challenged) return enterChallenge429Cooldown(path, result.retryAfterSeconds, result.sentClearanceFp,
+            round, generation ?: -1L, result.receivedAtElapsedMs)
+        if (reactionToggle && !result.challenged && result.cfMitigated?.contains("challenge", ignoreCase = true) != true) {
+            val error = parseErrorBody(result.body)
+            if ((error?.get("error_type") as? JsonPrimitive)?.contentOrNull == "rate_limit") {
+                return ReactionRateLimitException(error.serverErrorMessage() ?: "回应次数已达上限，请稍后重试")
+            }
+        }
+        return enterRateLimitCooldown(path, result.retryAfterSeconds, requestRound = round,
+            requestGeneration = generation ?: -1L, receivedAtElapsedMs = result.receivedAtElapsedMs)
     }
 
     private class ReactionRateLimitException(message: String) : Exception(message)
@@ -5302,7 +5229,7 @@ class TopicRepository(
                 throw NeedsInteractiveVerification("登录请求被 Cloudflare 拦截 (403 挑战)")
             }
             if (loginResult.status == 403) throw RiskControlException(403, "登录请求触发风控 (403)")
-            if (loginResult.status == 0) throw NetworkTimeoutException()
+            if (loginResult.status == 0) throw NetworkTimeoutException(loginResult.connectionFailure)
             val responseObj = try {
                 json.parseToJsonElement(loginResult.body).jsonObject
             } catch (e: Exception) {
@@ -5405,7 +5332,7 @@ class TopicRepository(
                 throw HttpStatusException(429, "发送登录邮件过于频繁，请稍后再试", result.retryAfterSeconds)
             }
             if (result.status == 403) throw RiskControlException(403, "发送登录邮件触发风控 (403)")
-            if (result.status == 0) throw NetworkTimeoutException()
+            if (result.status == 0) throw NetworkTimeoutException(result.connectionFailure)
             if (result.status !in 200..299) {
                 throw HttpStatusException(
                     result.status,
@@ -5448,7 +5375,7 @@ class TopicRepository(
             throw HttpStatusException(429, "获取凭据过于频繁，请稍后再试", result.retryAfterSeconds)
         }
         if (result.status == 403) throw RiskControlException(403, "获取登录凭证触发风控 (403)")
-        if (result.status == 0) throw NetworkTimeoutException()
+        if (result.status == 0) throw NetworkTimeoutException(result.connectionFailure)
         if (result.status !in 200..299) throw HttpStatusException(result.status, "无法获取 CSRF token")
         return json.parseToJsonElement(result.body).jsonObject["csrf"]
             ?.jsonPrimitive?.contentOrNull
@@ -5510,7 +5437,7 @@ class TopicRepository(
                 throw NeedsInteractiveVerification("邮件登录请求被 Cloudflare 拦截")
             }
             if (result.status == 403) throw RiskControlException(403, "验证码登录触发风控 (403)")
-            if (result.status == 0) throw NetworkTimeoutException()
+            if (result.status == 0) throw NetworkTimeoutException(result.connectionFailure)
 
         val body = runCatching { json.parseToJsonElement(result.body).jsonObject }.getOrNull()
         val serverError = body?.get("error")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -5929,6 +5856,10 @@ class TopicRepository(
                     }
                     val receivedAt = result.receivedAtElapsedMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
                     diagnostics.recordStatus(transport.name, result.status, path)
+                    if (result.status == 503 && (result.retryAfterSeconds ?: 0L) > 0L) {
+                        if (isMainSite) ApiQuotaPool.deferAutomaticRequestsFor(HttpHeaderUtils.rateLimitCooldownMs(result.retryAfterSeconds, 0L))
+                        throw HttpStatusException(503, "站点服务暂不可用，请在 ${result.retryAfterSeconds} 秒后重试", result.retryAfterSeconds)
+                    }
                     if (!isMainSite && result.status == 429) {
                         val challenged = result.challenged || ChallengeDetector.isChallenge429(result.status, result.cfMitigated, result.body)
                         if (challenged) noteRequestClearanceChallenged(result.sentClearanceFp, path)
@@ -5992,8 +5923,8 @@ class TopicRepository(
                             return result.body
                         }
                         // 连不上服务器时重试只是让用户多等十几秒,直接报错;5xx 才是值得重试的服务端抖动。
-                        result.status == 0 -> throw NetworkTimeoutException()
-                        retryAllowed && result.status >= 500 && attempt < MAX_RETRIES -> {
+                        result.status == 0 -> throw NetworkTimeoutException(result.connectionFailure)
+                        retryAllowed && result.status >= 500 && (result.retryAfterSeconds ?: 0L) <= 0L && attempt < MAX_RETRIES -> {
                             delay(BACKOFF_BASE_MS shl attempt)
                             attempt++
                         }
