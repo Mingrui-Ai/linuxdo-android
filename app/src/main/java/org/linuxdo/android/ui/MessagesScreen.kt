@@ -145,6 +145,7 @@ internal fun MessagesScreen(
     var channelFilter by rememberSaveable { mutableStateOf(ChannelListFilter.All) }
     var showNewDmSheet by rememberSaveable { mutableStateOf(false) }
     val notificationList = rememberLazyListState()
+    var topicReturn by rememberSaveable(currentUsername, filter, searchQuery) { mutableStateOf<NotificationPosition?>(null) }
     val directMessageList = rememberLazyListState()
     val channelList = rememberLazyListState()
     val listBars = LocalListBars.current
@@ -160,16 +161,18 @@ internal fun MessagesScreen(
 
     fun selectNotificationFilter(target: NotificationFilter) {
         // 在数据替换前清除旧首条的 key 锚点，包括重复点击当前分类。
+        topicReturn = null
         notificationList.requestScrollToItem(0)
         listBars?.value = true
         onFilter(target)
     }
+    var previousFilter by rememberSaveable { mutableStateOf(filter) }
     LaunchedEffect(filter) {
-        notificationList.requestScrollToItem(0)
-        if (active && section == MessageSection.Notifications) listBars?.value = true
-    }
-    LaunchedEffect(dmFilter, channelFilter) {
-        if (active && section != MessageSection.Notifications) revealSection(section)
+        if (previousFilter != filter) {
+            previousFilter = filter
+            notificationList.requestScrollToItem(0)
+            if (active && section == MessageSection.Notifications) listBars?.value = true
+        }
     }
 
     LaunchedEffect(showSearch) {
@@ -198,9 +201,11 @@ internal fun MessagesScreen(
     }
 
     val isChatSection = section != MessageSection.Notifications
+    // 返回话题列表时，点击产生的已读状态已在原列表就地更新；强制刷新首页会丢弃已加载的后续页。
+    val resumeLoadedNotifications = topicReturn != null && (notifications.loaded || notificationPages[filter]?.loaded == true)
     LaunchedEffect(active, section) {
         if (active) {
-            if (isChatSection) onRefreshChat() else onRefreshNotifications()
+            if (isChatSection) onRefreshChat() else if (!resumeLoadedNotifications) onRefreshNotifications()
         }
     }
 
@@ -212,8 +217,13 @@ internal fun MessagesScreen(
     var swipeAnchor by remember { mutableIntStateOf(section.ordinal) }
     val boundaryFeedback = rememberTabBoundaryFeedback()
 
+    var previousSection by rememberSaveable { mutableStateOf(section) }
     LaunchedEffect(section) {
-        revealSection(section)
+        if (previousSection != section) {
+            previousSection = section
+            topicReturn = null
+            revealSection(section)
+        }
         settleJob?.cancel()
         if (pager.currentPage != section.ordinal || pager.currentPageOffsetFraction != 0f) {
             pager.scrollToPage(section.ordinal)
@@ -491,6 +501,8 @@ internal fun MessagesScreen(
                     }
                     NotificationList(
                         list = notificationList,
+                        topicReturn = topicReturn,
+                        onTopicReturn = { topicReturn = it },
                         state = pageState,
                         active = active && section == MessageSection.Notifications,
                         scrollToTopRequest = if (section == MessageSection.Notifications) scrollToTopRequest else 0,
@@ -736,6 +748,8 @@ internal fun shouldSnapListToHeadOnHeadChange(
 @Composable
 private fun NotificationList(
     list: LazyListState,
+    topicReturn: NotificationPosition?,
+    onTopicReturn: (NotificationPosition?) -> Unit,
     state: ProfileUiState,
     active: Boolean,
     scrollToTopRequest: Int,
@@ -758,33 +772,24 @@ private fun NotificationList(
                 entry.subtitle.contains(cleanQuery, ignoreCase = true)
         }
     }
-    LaunchedEffect(cleanQuery) { list.requestScrollToItem(0) }
-    // 后台轮询或进入消息页刷新在列表头部插入新通知时，防止 LazyColumn 继续锚定旧首条而把新通知顶出视口上方。
+    var previousQuery by rememberSaveable { mutableStateOf(cleanQuery) }
+    LaunchedEffect(cleanQuery) {
+        if (previousQuery != cleanQuery) { previousQuery = cleanQuery; list.requestScrollToItem(0) }
+    }
+    val bars = LocalListBars.current
+    LaunchedEffect(active, topicReturn, entries, state.loaded) {
+        if (!active || topicReturn == null || (entries.isEmpty() && !state.loaded)) return@LaunchedEffect
+        topicReturn.restore(list, entries)
+        bars?.value = true
+        onTopicReturn(null)
+    }
     val currentHeadId = entries.firstOrNull()?.id
     var lastHeadId by remember { mutableStateOf<String?>(null) }
-    var lastActiveHeadId by remember { mutableStateOf<String?>(null) }
-    var wasActive by remember { mutableStateOf(active) }
-    LaunchedEffect(currentHeadId, active) {
-        val enteringForeground = active && !wasActive
-        val isNearTop = list.firstVisibleItemIndex <= 1
-        val headChangedWhileAway = enteringForeground &&
-            lastActiveHeadId != null &&
-            currentHeadId != null &&
-            currentHeadId != lastActiveHeadId
-        val headChanged = shouldSnapListToHeadOnHeadChange(
-            previousHeadId = lastHeadId,
-            currentHeadId = currentHeadId,
-            wasNearTop = isNearTop,
-            wasInactive = !active || enteringForeground,
-        )
-        if (headChanged || headChangedWhileAway || (enteringForeground && entries.firstOrNull()?.unread == true && isNearTop)) {
+    LaunchedEffect(currentHeadId) {
+        if (topicReturn == null && active && lastHeadId != null && lastHeadId != currentHeadId && list.firstVisibleItemIndex == 0 && !list.isScrollInProgress) {
             list.requestScrollToItem(0)
         }
         lastHeadId = currentHeadId
-        if (active) {
-            lastActiveHeadId = currentHeadId
-        }
-        wasActive = active
     }
     val nearEnd by remember {
         derivedStateOf {
@@ -815,10 +820,17 @@ private fun NotificationList(
                 .scrollListBars(list, active),
             contentPadding = PaddingValues(bottom = 72.dp),
         ) {
-            // 固定顶部零高锚点：在列表顶部时插入新通知不会触发 LazyColumn 追踪旧首条 ID 而向下偏移。
-            item(key = "notifications_top_anchor") { Spacer(Modifier.height(0.dp)) }
-            itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
-                NotificationRow(entry, onOpenTopic, onRead, onOpenUser)
+            // 固定位置必须有真实行高；零高条目会被测量跳过，旧首条仍可能被当成阅读锚点。
+            itemsIndexed(entries, key = { index, entry -> if (index == 0) "notifications_head" else entry.id }) { index, entry ->
+                androidx.compose.runtime.key(entry.id) {
+                    NotificationRow(entry, { id, title, post ->
+                        val position = NotificationPosition.capture(list)
+                        onTopicReturn(position)
+                        // 边缘返回的预览发生在 pop 之前，让下面的首条从转场开始就完整可见。
+                        if (position.index == 0) list.requestScrollToItem(0)
+                        onOpenTopic(id, title, post)
+                    }, onRead, onOpenUser)
+                }
                 if (index < entries.lastIndex) {
                     Box(Modifier.fillMaxWidth().background(IosTheme.colors.card)) {
                         IosDivider(startIndent = 65.dp)
