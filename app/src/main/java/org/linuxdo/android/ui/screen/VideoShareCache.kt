@@ -11,14 +11,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal suspend fun cacheVideoForShare(context: Context, source: Uri, mime: String): Uri = withContext(Dispatchers.IO) {
+internal fun newVideoCacheFile(context: Context, extension: String): File {
     val directory = File(context.cacheDir, "shared-videos")
     if (!directory.isDirectory && !directory.mkdirs()) throw IOException("无法创建视频缓存")
     // A recipient may still be reading the previous video after returning to the editor.
     val expiresBefore = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
     directory.listFiles()?.filter { it.lastModified() < expiresBefore }?.forEach { it.delete() }
-    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-    val file = File.createTempFile("video-", extension?.let { ".$it" } ?: ".video", directory)
+    return File.createTempFile("video-", ".$extension", directory)
+}
+
+internal suspend fun cacheVideoForShare(context: Context, source: Uri, mime: String): Uri = withContext(Dispatchers.IO) {
+    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "video"
+    val file = newVideoCacheFile(context, extension)
     try {
         val stream = context.contentResolver.openInputStream(source) ?: throw IOException("无法打开视频")
         stream.use { input ->

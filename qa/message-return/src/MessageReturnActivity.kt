@@ -24,12 +24,24 @@ class MessageReturnActivity : ComponentActivity() {
                 IosTheme(dark = false) {
                     var raw by rememberSaveable { mutableStateOf("Draft before") }
                     var attached by rememberSaveable { mutableStateOf<String?>(null) }
+                    var media by remember { mutableStateOf<List<AttachedMedia>>(emptyList()) }
                     TopicCreatorSheet(
-                        state = TopicCreatorUiState(open = true, title = "Video fixture", raw = raw, notice = attached),
+                        state = TopicCreatorUiState(open = true, title = "Video fixture", raw = raw, notice = attached, attachments = media),
                         categories = CategoriesUiState(), onTogglePinCategory = {}, onTitleChange = {},
                         onRawChange = { raw = it }, onCategoryChange = {}, onTagsChange = {},
                         onSearchTags = { _, _, _ -> DiscourseTagSearchResult() },
-                        onAttach = { attached = "Fixture attachment accepted" }, onRemoveAttachment = {},
+                        onAttach = { uri ->
+                            if (uri.authority == "$packageName.fileprovider" && contentResolver.getType(uri) == "image/gif") {
+                                val name = uri.lastPathSegment!!.substringAfterLast('/')
+                                val bytes = UploadLimits.readBytes(name, null) { contentResolver.openInputStream(uri) }
+                                val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size)!!
+                                check(movie.duration() > 0)
+                                java.io.File(getExternalFilesDir(null), "converted.gif").writeBytes(bytes)
+                                val uploaded = UploadedFile(42, "upload://fixture.gif", name, movie.width(), movie.height())
+                                media = listOf(AttachedMedia(name = name, previewUrl = uri.toString(), uploaded = uploaded))
+                                attached = "Fixture GIF accepted"
+                            } else attached = "Fixture attachment accepted"
+                        }, onRemoveAttachment = {},
                         onSaveDraft = {}, onSubmit = {}, onClose = {}, onClearNotice = {}, onViewTopics = {},
                     )
                 }

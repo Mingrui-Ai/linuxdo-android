@@ -110,6 +110,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-svg:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
+    implementation("com.github.bumptech.glide:gifencoder-integration:4.16.0")
     // 解析 Discourse 的 cooked HTML 为块模型;纯 Java,无传递依赖。
     implementation("org.jsoup:jsoup:1.18.1")
     // 本地简介预览，解析标准 Markdown 后复用原生正文渲染。

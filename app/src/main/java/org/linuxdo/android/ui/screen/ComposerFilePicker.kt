@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -98,18 +99,42 @@ internal fun rememberComposerFilePicker(
         val scope = rememberCoroutineScope()
         var preparing by remember(uri) { mutableStateOf(false) }
         var shareCopy by rememberSaveable(uri) { mutableStateOf<Uri?>(null) }
+        var converting by remember(uri) { mutableStateOf<Job?>(null) }
+        var progress by remember(uri) { mutableStateOf("") }
+        val busy = preparing || converting != null
+        val cancel = { converting?.cancel(); finish() }
         val colors = IosTheme.colors
         val link = remember(input) { videoShareUrl(input) }
         AlertDialog(
-            onDismissRequest = ::finish,
+            onDismissRequest = cancel,
             containerColor = colors.card,
             titleContentColor = colors.label,
             textContentColor = colors.secondaryLabel,
             title = { Text("插入视频") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("先把视频上传到你选择的平台，复制视频链接，再回到这里粘贴。")
-                    TextButton(enabled = !preparing, onClick = {
+                    Text("GIF 无声，会作为图片上传到站内。")
+                    TextButton(enabled = !busy, onClick = {
+                        error = null
+                        progress = "正在读取视频…"
+                        converting = scope.launch {
+                            try {
+                                val gif = convertComposerVideoToGif(context, uri) { progress = it }
+                                latestAttach(gif)
+                                finish()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: GifConversionException) {
+                                error = failure.message
+                            } catch (_: Exception) {
+                                error = "转为 GIF 失败，请检查视频能否播放及手机剩余空间。"
+                            } finally {
+                                converting = null
+                            }
+                        }
+                    }) { Text(if (converting != null) progress else "转为 GIF 并上传", color = colors.accent) }
+                    Text("如需声音，可上传到视频平台后粘贴分享链接。")
+                    TextButton(enabled = !busy, onClick = {
                         preparing = true
                         error = null
                         scope.launch {
@@ -149,14 +174,14 @@ internal fun rememberComposerFilePicker(
                 }
             },
             confirmButton = {
-                TextButton(enabled = link != null, onClick = {
+                TextButton(enabled = !busy && link != null, onClick = {
                     if (link != null) {
                         onVideoLink(link)
                         finish()
                     }
-                }) { Text("插入链接", color = if (link != null) colors.accent else colors.tertiaryLabel) }
+                }) { Text("插入链接", color = if (!busy && link != null) colors.accent else colors.tertiaryLabel) }
             },
-            dismissButton = { TextButton(onClick = ::finish) { Text("取消", color = colors.label) } },
+            dismissButton = { TextButton(onClick = cancel) { Text("取消", color = colors.label) } },
         )
     }
     val launch: () -> Unit = { picker.launch(arrayOf("*/*")) }
