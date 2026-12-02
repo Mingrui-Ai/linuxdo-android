@@ -54,8 +54,7 @@ interface Transport {
         path: String,
         csrf: String,
         fileName: String,
-        mimeType: String,
-        bytes: ByteArray,
+        file: okhttp3.RequestBody,
         fields: Map<String, String>,
     ): TransportResult
 

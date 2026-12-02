@@ -58,8 +58,7 @@ class WebViewFetchTransport(
         path: String,
         csrf: String,
         fileName: String,
-        mimeType: String,
-        bytes: ByteArray,
+        file: okhttp3.RequestBody,
         fields: Map<String, String>,
     ): TransportResult = TransportResult(0, "路径 B 暂不支持上传，请在开发者选项切回路径 A", false)
 }

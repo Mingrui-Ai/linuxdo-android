@@ -1423,6 +1423,10 @@ object UploadLimits {
         "txt", "pdf", "doc", "docx", "csv", "zip", "7z", "gz", "xz", "jxl", "md",
     )
 
+    // Discourse getUploadMarkdown / isVideo. Other video formats use its ordinary attachment syntax.
+    private val VIDEO_EXTENSIONS = setOf("mov", "mp4", "webm", "m4v", "3gp", "ogv", "avi", "mpeg")
+    fun isPlayableVideo(fileName: String): Boolean = extensionOf(fileName) in VIDEO_EXTENSIONS
+
     /** 能用 BitmapFactory 解码重编码的位图格式。GIF 会丢动画,SVG 是矢量,AVIF/JXL 解码支持不稳,都不碰。 */
     private val COMPRESSIBLE = setOf("jpg", "jpeg", "png", "webp", "heic", "heif")
 
@@ -1480,10 +1484,14 @@ data class UploadedFile(
     val height: Int = 0,
     val url: String? = null,
 ) {
-    /** 拼成 Discourse 正文里的 Markdown。图片带尺寸,其余走 attachment 语法。 */
-    fun toMarkdown(): String =
-        if (width > 0 && height > 0) "![$fileName|${width}x$height]($shortUrl)"
+    fun toMarkdown(): String {
+        if (UploadLimits.isPlayableVideo(fileName)) {
+            val label = fileName.substringBeforeLast('.').filterNot { it in "[]|" }
+            return "![$label|video]($shortUrl)"
+        }
+        return if (width > 0 && height > 0) "![$fileName|${width}x$height]($shortUrl)"
         else "[$fileName|attachment]($shortUrl)"
+    }
 }
 
 /**

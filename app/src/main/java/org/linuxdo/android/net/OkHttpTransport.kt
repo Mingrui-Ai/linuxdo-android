@@ -14,7 +14,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import org.linuxdo.android.Config
 import org.linuxdo.android.data.Diagnostics
 import org.linuxdo.android.data.SessionStore
@@ -60,14 +59,13 @@ class OkHttpTransport(
         path: String,
         csrf: String,
         fileName: String,
-        mimeType: String,
-        bytes: ByteArray,
+        file: okhttp3.RequestBody,
         fields: Map<String, String>,
     ): TransportResult {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM).apply {
             fields.forEach { (key, value) -> addFormDataPart(key, value) }
             // Discourse 收的是 files[] 这个字段名。
-            addFormDataPart("files[]", fileName, bytes.toRequestBody(mimeType.toMediaTypeOrNull()))
+            addFormDataPart("files[]", fileName, file)
         }.build()
         val request = Request.Builder()
             .url(Config.BASE_URL + path)

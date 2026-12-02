@@ -56,6 +56,8 @@ import org.linuxdo.android.net.Transport
 import org.linuxdo.android.net.TransportResult
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.coroutines.withContext
@@ -3049,12 +3051,17 @@ class TopicRepository(
      */
     suspend fun uploadFile(fileName: String, mimeType: String, bytes: ByteArray, uploadType: String = "composer",
         beforeAttempt: () -> Unit = {}): UploadedFile {
+        UploadLimits.rejectReason(fileName, bytes.size.toLong())?.let { throw LoginRejectedException(it) }
+        return uploadFile(fileName, bytes.toRequestBody(mimeType.toMediaTypeOrNull()), uploadType, beforeAttempt)
+    }
+
+    internal suspend fun uploadFile(fileName: String, file: RequestBody, uploadType: String = "composer",
+        beforeAttempt: () -> Unit = {}): UploadedFile {
         require(uploadType in setOf("composer", "avatar", "profile_background", "card_background"))
         beforeAttempt()
         ensureRequestAllowed()
         val expectedUserId = sessionStore?.currentUserId()
         val expectedGeneration = sessionStore?.sessionGeneration
-        UploadLimits.rejectReason(fileName, bytes.size.toLong())?.let { throw LoginRejectedException(it) }
         var revalidated = false
         var csrfRefreshed = false
         var authRestored = false
@@ -3073,7 +3080,7 @@ class TopicRepository(
                     beforeAttempt()
                     val transport = transportProvider()
                     transport.upload(
-                        "/uploads.json", csrf, fileName, mimeType, bytes,
+                        "/uploads.json", csrf, fileName, file,
                         buildMap {
                             put("type", uploadType)
                             put("synchronous", "true")
@@ -3133,7 +3140,7 @@ class TopicRepository(
                 val serverMessage = (payload?.get("errors") as? JsonArray)
                     ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.joinToString("\n")?.take(400)
                 throw LoginRejectedException(
-                    serverMessage?.takeIf { it.isNotBlank() } ?: "上传失败，请稍后重试",
+                    serverMessage?.takeIf { it.isNotBlank() } ?: if (result.status == 413) "文件超过站点大小限制" else "上传失败，请稍后重试",
                 )
             }
             val root = payload ?: throw LoginRejectedException("上传响应格式不正确")

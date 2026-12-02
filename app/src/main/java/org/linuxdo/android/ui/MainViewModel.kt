@@ -58,6 +58,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import org.linuxdo.android.net.VideoUploadBody
 import org.linuxdo.android.App
 import org.linuxdo.android.BuildConfig
 import org.linuxdo.android.Config
@@ -3699,16 +3703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun uploadChatAttachment(channelId: Long, uri: Uri, onUploaded: (AttachedMedia) -> Unit, onError: (String) -> Unit = {}) {
         viewModelScope.launch {
             try {
-                val picked = withContext(Dispatchers.IO) { readPickedFile(uri) }
-                val uploaded = repository.uploadFile(picked.name, picked.mimeType, picked.bytes)
-                val isImg = uploaded.width > 0 || UploadLimits.isCompressibleImage(picked.name) ||
-                    picked.mimeType.startsWith("image/")
-                val media = AttachedMedia(
-                    name = uploaded.fileName,
-                    previewUrl = uri.toString(),
-                    uploaded = uploaded,
-                    isImage = isImg,
-                )
+                val media = uploadAttachmentDirect(uri)
                 onUploaded(media)
             } catch (error: CancellationException) {
                 throw error
@@ -3722,9 +3717,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun uploadAttachmentDirect(uri: Uri): AttachedMedia = withContext(Dispatchers.IO) {
+        val generation = store.sessionGeneration
         val picked = readPickedFile(uri)
-        val uploaded = repository.uploadFile(picked.name, picked.mimeType, picked.bytes)
-        val isImg = uploaded.width > 0 || UploadLimits.isCompressibleImage(picked.name) || picked.mimeType.startsWith("image/")
+        val uploaded = repository.uploadFile(picked.name, picked.body) {
+            if (generation != store.sessionGeneration) throw CancellationException("会话已切换")
+        }
+        val isImg = !picked.mimeType.startsWith("video/") && !UploadLimits.isPlayableVideo(picked.name) &&
+            (uploaded.width > 0 || UploadLimits.isCompressibleImage(picked.name) || picked.mimeType.startsWith("image/"))
         AttachedMedia(
             name = uploaded.fileName,
             previewUrl = uri.toString(),
@@ -5256,17 +5255,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pageJobs["upload"] = viewModelScope.launch {
             _composer.update { it.copy(uploading = true, error = null) }
             try {
-                val picked = withContext(Dispatchers.IO) { readPickedFile(uri) }
-                val uploaded = repository.uploadFile(picked.name, picked.mimeType, picked.bytes)
+                val media = uploadAttachmentDirect(uri)
                 if (generation != accountScopeGeneration) return@launch
-                val isImg = uploaded.width > 0 || UploadLimits.isCompressibleImage(picked.name) ||
-                    picked.mimeType.startsWith("image/")
-                val media = AttachedMedia(
-                    name = uploaded.fileName,
-                    previewUrl = uri.toString(),
-                    uploaded = uploaded,
-                    isImage = isImg,
-                )
                 _composer.update {
                     if (!it.open || !(it.target == current.target)) it else {
                         it.copy(attachments = it.attachments + media, uploading = false)
@@ -5287,7 +5277,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistComposerDraft()
     }
 
-    private data class PickedFile(val name: String, val mimeType: String, val bytes: ByteArray)
+    private data class PickedFile(val name: String, val mimeType: String, val body: RequestBody) {
+        constructor(name: String, mimeType: String, bytes: ByteArray) :
+            this(name, mimeType, bytes.toRequestBody(mimeType.toMediaTypeOrNull()))
+    }
 
     /** 先按大小、类型预检,再限量读取；位图按需降采样。 */
     private fun readPickedFile(uri: Uri): PickedFile {
@@ -5308,8 +5301,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val name = displayName?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast('/')
             ?: "upload"
+        val mimeTypes = android.webkit.MimeTypeMap.getSingleton()
+        val mime = resolver.getType(uri)?.takeUnless { it == "application/octet-stream" }
+            ?: mimeTypes.getMimeTypeFromExtension(UploadLimits.extensionOf(name)) ?: "application/octet-stream"
+        if (mime.startsWith("video/") || UploadLimits.isPlayableVideo(name)) {
+            require(reportedSize != 0L) { "视频文件为空" }
+            val extension = mimeTypes.getExtensionFromMimeType(mime)
+            val videoName = if (UploadLimits.extensionOf(name).isEmpty() && extension != null) "$name.$extension" else name
+            return PickedFile(videoName, mime, VideoUploadBody(mime, reportedSize) { resolver.openInputStream(uri) })
+        }
         val bytes = UploadLimits.readBytes(name, reportedSize) { resolver.openInputStream(uri) }
-        val mime = resolver.getType(uri) ?: "application/octet-stream"
         if (!UploadLimits.isCompressibleImage(name)) return PickedFile(name, mime, bytes)
         return shrinkImage(name, bytes) ?: PickedFile(name, mime, bytes)
     }
@@ -6166,17 +6167,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pageJobs["upload:creator"] = viewModelScope.launch {
             _topicCreator.update { it.copy(uploading = true, error = null, notice = null) }
             try {
-                val picked = withContext(Dispatchers.IO) { readPickedFile(uri) }
-                val uploaded = repository.uploadFile(picked.name, picked.mimeType, picked.bytes)
+                val media = uploadAttachmentDirect(uri)
                 if (generation != accountScopeGeneration) return@launch
-                val isImg = uploaded.width > 0 || UploadLimits.isCompressibleImage(picked.name) ||
-                    picked.mimeType.startsWith("image/")
-                val media = AttachedMedia(
-                    name = uploaded.fileName,
-                    previewUrl = uri.toString(),
-                    uploaded = uploaded,
-                    isImage = isImg,
-                )
                 _topicCreator.update {
                     if (!it.open || !(it.draftKey == current.draftKey)) it else {
                         it.copy(attachments = it.attachments + media, uploading = false)
@@ -8251,17 +8243,8 @@ fun openTopicSearch(topicId: Long, title: String) {
         pageJobs["upload:metadata"] = viewModelScope.launch {
             _metadataEditor.update { it.copy(uploading = true, error = null) }
             try {
-                val picked = withContext(Dispatchers.IO) { readPickedFile(uri) }
-                val uploaded = repository.uploadFile(picked.name, picked.mimeType, picked.bytes)
+                val media = uploadAttachmentDirect(uri)
                 if (generation != accountScopeGeneration || sequence != metadataSequence) return@launch
-                val isImg = uploaded.width > 0 || UploadLimits.isCompressibleImage(picked.name) ||
-                    picked.mimeType.startsWith("image/")
-                val media = AttachedMedia(
-                    name = uploaded.fileName,
-                    previewUrl = uri.toString(),
-                    uploaded = uploaded,
-                    isImage = isImg,
-                )
                 _metadataEditor.update {
                     if (!it.open || it.topicId != current.topicId) it
                     else it.copy(attachments = it.attachments + media, uploading = false)
