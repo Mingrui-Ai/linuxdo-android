@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.listSaver
 import java.io.Serializable
+import org.linuxdo.android.data.GroupedReplies
 
 /** 第一期的全部路由。密封类便于后续从 URL 解析(通知跳转、深链)时集中扩展。 */
 sealed interface Route : Serializable {
@@ -13,6 +14,7 @@ sealed interface Route : Serializable {
         val topicId: Long,
         val title: String,
         val postNumber: Int? = null,
+        val groupedReplies: GroupedReplies? = null,
     ) : Route
     data object CategoryList : Route
     data class CategoryTopics(val categoryId: Int, val slug: String, val name: String) : Route

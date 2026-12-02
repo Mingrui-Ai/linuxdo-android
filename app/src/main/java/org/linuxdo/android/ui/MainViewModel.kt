@@ -18,6 +18,8 @@ import android.text.Spanned
 import android.widget.Toast
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.linuxdo.android.data.GroupedReplies
+import org.linuxdo.android.data.firstUnreadFloor
 import org.linuxdo.android.data.TopicReadingPosition
 import androidx.lifecycle.AndroidViewModel
 import androidx.core.content.edit
@@ -268,6 +270,7 @@ data class DetailUiState(
     val realtimePostIds: Set<Long> = emptySet(),
     val confirmedReadPostNumbers: Set<Int> = emptySet(),
     val failedPostNumber: Int? = null,
+    val failedGroupedReplies: GroupedReplies? = null,
     val retryAtElapsedMs: Long = 0L,
     val sortByReplies: Boolean = false,
     val replyingUsers: List<DiscourseUser> = emptyList(),
@@ -4264,7 +4267,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             reactingPosts = emptySet(),
             reactionErrors = emptyMap(),
             failedLoad = DetailLoad.Topic,
-            failedPostNumber = null,
+            failedPostNumber = null, failedGroupedReplies = null,
             retryAtElapsedMs = 0L,
             pendingCommentOrder = null,
             failedCommentOrder = null,
@@ -4295,7 +4298,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val failed = detail?.failedLoad
         loadTopic(id, more = failed == DetailLoad.Next, previous = failed == DetailLoad.Previous,
-            retry = true, postNumber = detail?.failedPostNumber ?: postNumber)
+            retry = true, postNumber = detail?.failedPostNumber ?: postNumber,
+            groupedReplies = detail?.failedGroupedReplies.takeIf { failed == DetailLoad.Topic })
     }
 
     fun refreshTopic(id: Long, silent: Boolean = false) {
@@ -4422,9 +4426,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resumePostNumber: Int? = null,
         fromNotification: Boolean = false,
         restoredPosition: TopicReadingPosition? = null,
+        groupedReplies: GroupedReplies? = null,
     ) {
         val pendingTarget = peekNotificationTopicPending(id)
-        val isNotificationJump = fromNotification || (pendingTarget != null)
+        val isNotificationJump = fromNotification || pendingTarget != null || groupedReplies != null
         val effectivePostNumber = postNumber ?: pendingTarget?.second
         val base = if (!more && !previous && !retry) {
             restoreCachedTopicDetail(id) ?: DetailUiState()
@@ -4481,7 +4486,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (isNotificationJump) {
             consumeNotificationTopicPending(id)
-            if (targetPostNumber != null) {
+            if (targetPostNumber != null && groupedReplies == null) {
                 _details.update { states ->
                     states[id]?.let { states + (id to it.copy(locateVersion = it.locateVersion + 1,
                         locatePostNumber = targetPostNumber)) } ?: states
@@ -4492,7 +4497,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (previous && current.previousIds.isEmpty()) return
         pageJobs["topic:$id"]?.cancel()
         // 先登记任务再启动，立即失败时 finally 也能识别当前请求并收尾。
-        val pageExit = if (more || previous) activeTopicPages.value[id] else null
+        val pageExit = if (more || previous || groupedReplies != null) activeTopicPages.value[id] else null
         pageJobs["topic:$id"] = viewModelScope.launch(PageReadRetry.forPage(pageExit), start = CoroutineStart.LAZY) {
             _details.update { it + (id to current.copy(loading = true, error = null, failedPostNumber = null, retryAtElapsedMs = 0L)) }
             try {
@@ -4522,7 +4527,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     val generation = store.sessionGeneration
-                    val topic = try {
+                    val firstWindow = try {
                         repository.fetchTopic(id, requestPostNumber, trackVisit = true)
                     } catch (limited: RateLimitException) {
                         // 只有仍在前台等待首屏的读操作可在短冷却结束后恢复一次。
@@ -4532,6 +4537,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (!isTopicActive(id)) throw RateLimitException(repository.rateLimitRemainingMs())
                         repository.fetchTopic(id, requestPostNumber, trackVisit = true)
                     }
+                    val unreadFloor = if (groupedReplies != null && requestPostNumber != null) {
+                        val userId = store.currentUserId()
+                        val confirmed = container.reading.confirmedPostNumbers(id)
+                        groupedReplies.firstUnreadFloor(firstWindow, requestPostNumber, userId,
+                            hasViewed = { it in confirmed || hasViewedFloor(userId, id, it) },
+                            fetchPosts = { ids ->
+                                if (pageExit?.isCompleted == true) throw CancellationException("已离开话题")
+                                repository.fetchPosts(id, ids)
+                            })
+                    } else null
+                    val topic = if (unreadFloor != null && firstWindow.postStream.posts.none { it.postNumber == unreadFloor }) {
+                        repository.fetchTopic(id, unreadFloor, trackVisit = false)
+                    } else firstWindow
                     topicLiveSessions.getOrPut(id) { TopicLiveSession() }.apply {
                         nextCalibrationAt = SystemClock.elapsedRealtime() + 60_000L
                         needsCalibration = false
@@ -4545,7 +4563,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         posts = collectCommentPosts(topic.postStream.stream, posts, posts.map { it.id }.toSet(),
                             fetch = { repository.fetchPosts(id, it) })
                     }
-                    var effectiveTargetPostNumber = targetPostNumber
+                    var effectiveTargetPostNumber = unreadFloor ?: targetPostNumber
                     if (isNotificationJump && effectivePostNumber == null && topic.postsCount > 20 && topic.postStream.stream.isNotEmpty()) {
                         val tailIds = topic.postStream.stream.takeLast(20)
                         val fetchedTail = runCatching { repository.fetchPosts(id, tailIds) }.getOrNull()
@@ -4573,7 +4591,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             sortByLikes = current.sortByLikes, sortByReplies = current.sortByReplies,
                             replyingUsers = it[id]?.replyingUsers.orEmpty()))
                     }
-                    if (requestPostNumber != null && resolvedTarget != null && resolvedTarget.postNumber != requestPostNumber) {
+                    if (unreadFloor == null && requestPostNumber != null && resolvedTarget != null && resolvedTarget.postNumber != requestPostNumber) {
                         setNoticeMessage(id, "第 $requestPostNumber 楼不可用，已定位到第 ${resolvedTarget.postNumber} 楼")
                     }
                     scheduleAutoTrackTopic(id)
@@ -4621,7 +4639,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // 等待期间可能切换了作者或收到了新回复，失败只更新重试所需的字段。
                     states + (id to latest.copy(
                         error = UserErrorMessage.format(error, "加载失败"),
-                        failedPostNumber = requestPostNumber,
+                        failedPostNumber = requestPostNumber, failedGroupedReplies = groupedReplies,
                         retryAtElapsedMs = if (error is RateLimitException) SystemClock.elapsedRealtime() + error.retryAfterMs else 0L,
                         failedLoad = when {
                             previous -> DetailLoad.Previous
@@ -4638,6 +4656,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         postNumber = postNumber,
                         previous = previous,
                         resumePostNumber = resumePostNumber,
+                        groupedReplies = groupedReplies,
+                        restoredPosition = restoredPosition,
                     )
                 }
             } finally {

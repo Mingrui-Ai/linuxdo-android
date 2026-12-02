@@ -38,7 +38,7 @@ class MessageReturnActivity : ComponentActivity() {
                         active = stack.current == route, scrollToTopRequest = 0, onFilter = { filter = it },
                         onRefreshNotifications = { refreshes++; android.util.Log.i("MessageReturnQa", "refresh=$refreshes") },
                         onMore = {}, onMarkAllRead = {}, onMarkAllChatRead = {}, onRead = { read = ArrayList(read + it) },
-                        onOpenTopic = { id, title, _ -> stack.push(Route.TopicDetail(id, title)) }, onOpenUser = {},
+                        onOpenTopic = { id, title, _, _ -> stack.push(Route.TopicDetail(id, title)) }, onOpenUser = {},
                         onRefreshChat = {}, onOpenChannel = {}, onStartDirectMessage = {}, onSearchUsers = { emptyList() })
                 } else Column(Modifier.fillMaxSize()) {
                     Text("Detail ${(route as Route.TopicDetail).topicId}")

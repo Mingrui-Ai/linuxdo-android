@@ -616,7 +616,7 @@ fun TopicDetailScreen(
             .drop(1).collect { currentOnScrolled() }
     }
     val sessionReadPosts = remember(topicId) { mutableStateMapOf<Int, Boolean>() }
-    if (active && signedIn && showUnreadDot) {
+    if (active && signedIn && located) {
         visiblePostNumbers.forEach { floor ->
             key(topicId, floor) {
                 if (sessionReadPosts[floor] != true && floor !in state.confirmedReadPostNumbers &&

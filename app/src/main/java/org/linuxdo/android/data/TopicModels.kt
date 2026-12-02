@@ -1092,6 +1092,7 @@ data class Post(
     @SerialName("user_signature") val userSignature: String? = null,
     /** post_stream 里的楼层不带 raw,编辑前要单独取一次。 */
     val raw: String? = null,
+    @SerialName("reply_to_user") val replyToUser: DiscourseUser? = null,
 ) {
     /** 优先展示论坛昵称（如“用户已注销”），无昵称则回退到用户名（如“NullUser”），对齐 fluxdo */
     val displayName: String
@@ -1903,6 +1904,7 @@ data class ProfileEntry(
     val avatarUrl: String? = null,
     val actor: String? = null,
     val postNumber: Int? = null,
+    val groupedReplies: GroupedReplies? = null,
 )
 
 data class ProfilePage(

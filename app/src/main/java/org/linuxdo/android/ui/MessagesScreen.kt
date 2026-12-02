@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import org.linuxdo.android.data.GroupedReplies
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -131,7 +132,7 @@ internal fun MessagesScreen(
     onMarkAllRead: () -> Unit,
     onMarkAllChatRead: () -> Unit,
     onRead: (Long) -> Unit,
-    onOpenTopic: (Long, String, Int?) -> Unit,
+    onOpenTopic: (Long, String, Int?, GroupedReplies?) -> Unit,
     onOpenUser: (String) -> Unit,
     onRefreshChat: () -> Unit,
     onOpenChannel: (ChatChannelSummary) -> Unit,
@@ -756,7 +757,7 @@ private fun NotificationList(
     onRefresh: () -> Unit,
     onMore: () -> Unit,
     onRead: (Long) -> Unit,
-    onOpenTopic: (Long, String, Int?) -> Unit,
+    onOpenTopic: (Long, String, Int?, GroupedReplies?) -> Unit,
     onOpenUser: (String) -> Unit,
     searchQuery: String,
 ) {
@@ -828,7 +829,7 @@ private fun NotificationList(
                         onTopicReturn(position)
                         // 边缘返回的预览发生在 pop 之前，让下面的首条从转场开始就完整可见。
                         if (position.index == 0) list.requestScrollToItem(0)
-                        onOpenTopic(id, title, post)
+                        onOpenTopic(id, title, post, entry.groupedReplies)
                     }, onRead, onOpenUser)
                 }
                 if (index < entries.lastIndex) {

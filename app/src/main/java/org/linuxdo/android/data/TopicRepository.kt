@@ -4173,6 +4173,7 @@ class TopicRepository(
             ),
             actor = resolvedActor,
             postNumber = resolvedPostNumber,
+            groupedReplies = groupedReplies(resolvedType, data, notice.text("created_at")),
         )
     }
 

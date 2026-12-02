@@ -1126,7 +1126,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                                     if (!topicEntryLoaded || viewModel.details.value[route.topicId]?.topic == null) {
                                         topicEntryLoaded = true
                                         viewModel.loadTopic(route.topicId, postNumber = route.postNumber,
-                                            resumePostNumber = resumePostNumber,
+                                            resumePostNumber = resumePostNumber, groupedReplies = route.groupedReplies,
                                             restoredPosition = route.postNumber?.let {
                                                 org.linuxdo.android.data.TopicReadingPosition(postNumber = it, atTop = it == 1,
                                                     descending = details[route.topicId]?.descending ?: false)
@@ -1933,7 +1933,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                                     viewModel.openChatWithUser(username) { targetRoute -> stack.push(targetRoute) }
                                 },
                                 onSearchUsers = viewModel::searchUsersForDirectMessage,
-                                onOpenTopic = { id, title, postNumber ->
+                                onOpenTopic = { id, title, postNumber, replies ->
                                     viewModel.markNotificationTopicPending(id, postNumber)
                                     val currentRoute = stack.current
                                     if (currentRoute is Route.TopicDetail && currentRoute.topicId == id) {
@@ -1941,10 +1941,10 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                                             id,
                                             postNumber = postNumber,
                                             resumePostNumber = viewModel.resolveResumePostNumber(id, postNumber),
-                                            fromNotification = true,
+                                            fromNotification = true, groupedReplies = replies,
                                         )
                                     } else {
-                                        stack.push(Route.TopicDetail(id, title, postNumber))
+                                        stack.push(Route.TopicDetail(id, title, postNumber, replies))
                                     }
                                 },
                                 onOpenUser = viewModel::openUserCard,
