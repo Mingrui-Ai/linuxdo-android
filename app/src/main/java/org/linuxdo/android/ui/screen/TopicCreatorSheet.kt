@@ -78,7 +78,7 @@ internal fun TopicCreatorSheet(
     var pollOpen by remember { mutableStateOf(false) }
     var pollTarget by remember { mutableStateOf<Pair<CreatorPollSpan, PollBuilderSpec>?>(null) }
     var gallery by remember { mutableStateOf<Pair<List<ImageViewerItem>, Int>?>(null) }
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable(state.draftKey) { mutableStateOf(false) }
     val busy = state.submitting || state.loadingDraft || state.savingDraft || state.uploading
 
     fun flushEditor() {
@@ -106,10 +106,12 @@ internal fun TopicCreatorSheet(
         picking = false
         uri?.let(onAttach)
     }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        picking = false
-        uri?.let(onAttach)
-    }
+    val filePicker = rememberComposerFilePicker(
+        sessionKey = state.draftKey,
+        onAttach = onAttach,
+        onVideoLink = { link -> insertVideoLink(editor, state.raw, link, onRawChange) },
+        onFinished = { picking = false },
+    )
 
     LaunchedEffect(state.loadingDraft, state.remoteRevision) {
         if (!state.loadingDraft) editor?.setInitialMarkdown(state.raw, state.attachments)
@@ -238,7 +240,7 @@ internal fun TopicCreatorSheet(
                 picking = true
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
-            onPickFile = { subToolbar = null; picking = true; filePicker.launch(arrayOf("*/*")) },
+            onPickFile = { subToolbar = null; picking = true; filePicker() },
             onOpenPoll = { subToolbar = null; pollTarget = null; pollOpen = true; keyboard?.hide() },
         )
     }

@@ -221,7 +221,7 @@ internal fun MarkdownComposerSheet(
     var editorView by remember(sessionKey) { mutableStateOf<RichMarkdownEditorView?>(null) }
     var editorContentHeight by remember(sessionKey) { mutableIntStateOf(0) }
     val compactEditorHeight = with(LocalDensity.current) { editorContentHeight.toDp().coerceIn(48.dp, 152.dp) }
-    var pickingAttachment by remember { mutableStateOf(false) }
+    var pickingAttachment by rememberSaveable(sessionKey) { mutableStateOf(false) }
 
     val isPreview = isFullScreen && expandedTab == ComposerExpandedTab.Preview
     val busy = submitting || uploading || loadingDraft
@@ -318,10 +318,12 @@ internal fun MarkdownComposerSheet(
         pickingAttachment = false
         uri?.let(onAttach)
     }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        pickingAttachment = false
-        uri?.let(onAttach)
-    }
+    val pickFile = rememberComposerFilePicker(
+        sessionKey = sessionKey,
+        onAttach = onAttach,
+        onVideoLink = { link -> insertVideoLink(editorView, draft, link, onDraftChange) },
+        onFinished = { pickingAttachment = false },
+    )
 
     fun openLinkInsert() {
         linkInitialText = editorView?.currentSelectedText().orEmpty()
@@ -345,7 +347,7 @@ internal fun MarkdownComposerSheet(
     fun triggerPickFile() {
         pickingAttachment = true
         openSubToolbar = null
-        pickFile.launch(arrayOf("*/*"))
+        pickFile()
     }
 
     fun toggleSub(sub: ComposerSubToolbar) {
@@ -1412,7 +1414,7 @@ internal fun MarkdownLinkInsertDialog(
 }
 
 @Composable
-private fun ComposerDialogField(
+internal fun ComposerDialogField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,

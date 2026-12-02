@@ -85,19 +85,19 @@ internal fun PrivateMessageComposeSheet(
     onUploadAttachment: (suspend (Uri) -> AttachedMedia)? = null,
     onCreated: (Long, String) -> Unit,
 ) {
-    var recipients by remember(initialRecipient) { mutableStateOf(initialDraft?.recipients ?: initialRecipient) }
-    var title by remember { mutableStateOf(initialDraft?.title.orEmpty()) }
-    var raw by remember { mutableStateOf(initialDraft?.raw.orEmpty()) }
+    var recipients by rememberSaveable(initialRecipient) { mutableStateOf(initialDraft?.recipients ?: initialRecipient) }
+    var title by rememberSaveable(initialRecipient) { mutableStateOf(initialDraft?.title.orEmpty()) }
+    var raw by rememberSaveable(initialRecipient) { mutableStateOf(initialDraft?.raw.orEmpty()) }
     var pendingAttachments by remember { mutableStateOf(initialDraft?.attachments.orEmpty()) }
     var isUploading by remember { mutableStateOf(false) }
-    var pickingAttachment by remember { mutableStateOf(false) }
+    var pickingAttachment by rememberSaveable(initialRecipient) { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val completionSource = LocalEditorSuggestionSource.current
     var editorView by remember { mutableStateOf<RichMarkdownEditorView?>(null) }
-    var editorExpanded by remember { mutableStateOf(false) }
+    var editorExpanded by rememberSaveable(initialRecipient) { mutableStateOf(false) }
     var editorContentHeight by remember { mutableIntStateOf(0) }
     val compactEditorHeight = with(androidx.compose.ui.platform.LocalDensity.current) {
         editorContentHeight.toDp().coerceIn(44.dp, 180.dp)
@@ -122,9 +122,8 @@ internal fun PrivateMessageComposeSheet(
         }
     }
 
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        pickingAttachment = false
-        if (uri != null && onUploadAttachment != null) {
+    fun attachFile(uri: Uri) {
+        if (onUploadAttachment != null) {
             scope.launch {
                 isUploading = true
                 try {
@@ -147,6 +146,12 @@ internal fun PrivateMessageComposeSheet(
         }
     }
     FullscreenDialog(onDismissRequest = close) {
+        val pickFile = rememberComposerFilePicker(
+            sessionKey = initialRecipient,
+            onAttach = ::attachFile,
+            onVideoLink = { link -> insertVideoLink(editorView, raw, link) { raw = it } },
+            onFinished = { pickingAttachment = false },
+        )
         val dismiss = rememberComposerDismiss(canDismiss = !sending && !isUploading,
             ignoreKeyboardHide = pickingAttachment, onDismiss = close)
 
@@ -436,7 +441,7 @@ internal fun PrivateMessageComposeSheet(
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(enabled = !isUploading && !sending) {
                             pickingAttachment = true
-                            pickFile.launch(arrayOf("*/*"))
+                            pickFile()
                         },
                     contentAlignment = Alignment.Center,
                 ) {

@@ -869,7 +869,7 @@ fun ChatRoomScreen(
     val listState = rememberLazyListState()
     var scrollToBottomRequest by remember(channelId, currentUsername) { mutableIntStateOf(0) }
     var draft by rememberSaveable(channelId) { mutableStateOf("") }
-    var showComposerSheet by remember(channelId) { mutableStateOf(false) }
+    var showComposerSheet by rememberSaveable(channelId) { mutableStateOf(false) }
     var composerInitialFullscreen by remember(channelId) { mutableStateOf(false) }
     var pendingAttachments by remember(channelId) { mutableStateOf<List<AttachedMedia>>(emptyList()) }
     var isUploading by remember(channelId) { mutableStateOf(false) }
@@ -890,9 +890,11 @@ fun ChatRoomScreen(
         if (uri != null) handleAttachUri(uri)
     }
 
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) handleAttachUri(uri)
-    }
+    val pickFile = rememberComposerFilePicker(
+        sessionKey = channelId,
+        onAttach = ::handleAttachUri,
+        onVideoLink = { link -> insertVideoLink(null, draft, link) { draft = it } },
+    )
 
     LaunchedEffect(active, channelId) {
         if (!active) return@LaunchedEffect
@@ -1227,7 +1229,7 @@ fun ChatRoomScreen(
                                 .clip(CircleShape)
                                 .background(IosTheme.colors.fieldBackground)
                                 .clickable(enabled = !isUploading && state.sendingChannelId == null) {
-                                    pickFile.launch(arrayOf("*/*"))
+                                    pickFile()
                                 },
                             contentAlignment = Alignment.Center,
                         ) {

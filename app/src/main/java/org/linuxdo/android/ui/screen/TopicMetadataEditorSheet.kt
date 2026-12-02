@@ -174,7 +174,7 @@ internal fun TopicMetadataEditorSheet(
     var pollOpen by remember { mutableStateOf(false) }
     var pollTarget by remember { mutableStateOf<Pair<CreatorPollSpan, PollBuilderSpec>?>(null) }
     var gallery by remember { mutableStateOf<Pair<List<ImageViewerItem>, Int>?>(null) }
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable(state.topicId) { mutableStateOf(false) }
 
     val busy = state.saving || state.loading || state.uploading
     val canEditMeta = state.canEditMetadata && !busy
@@ -210,10 +210,12 @@ internal fun TopicMetadataEditorSheet(
         picking = false
         uri?.let(onAttach)
     }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        picking = false
-        uri?.let(onAttach)
-    }
+    val filePicker = rememberComposerFilePicker(
+        sessionKey = state.topicId,
+        onAttach = onAttach,
+        onVideoLink = { link -> insertVideoLink(editor, state.raw, link, onRawChange) },
+        onFinished = { picking = false },
+    )
 
     val canHandleBack = !discard && menu == null && linkLabel == null && !pollOpen && gallery == null && !picking
     val requestClose: () -> Unit = {
@@ -591,7 +593,7 @@ internal fun TopicMetadataEditorSheet(
                         onPickFile = {
                             subToolbar = null
                             picking = true
-                            filePicker.launch(arrayOf("*/*"))
+                            filePicker()
                         },
                         onOpenPoll = {
                             subToolbar = null

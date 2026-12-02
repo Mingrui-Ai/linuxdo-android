@@ -13,11 +13,29 @@ import org.linuxdo.android.data.*
 import org.linuxdo.android.ui.*
 import org.linuxdo.android.ui.design.IosTheme
 import org.linuxdo.android.ui.nav.*
+import org.linuxdo.android.ui.screen.TopicCreatorSheet
 
 /** Production message screen and navigation host; only the topic content and forum data are fixtures. */
 class MessageReturnActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra("videoComposer", false)) {
+            setContent {
+                IosTheme(dark = false) {
+                    var raw by rememberSaveable { mutableStateOf("Draft before") }
+                    var attached by rememberSaveable { mutableStateOf<String?>(null) }
+                    TopicCreatorSheet(
+                        state = TopicCreatorUiState(open = true, title = "Video fixture", raw = raw, notice = attached),
+                        categories = CategoriesUiState(), onTogglePinCategory = {}, onTitleChange = {},
+                        onRawChange = { raw = it }, onCategoryChange = {}, onTagsChange = {},
+                        onSearchTags = { _, _, _ -> DiscourseTagSearchResult() },
+                        onAttach = { attached = "Fixture attachment accepted" }, onRemoveAttachment = {},
+                        onSaveDraft = {}, onSubmit = {}, onClose = {}, onClearNotice = {}, onViewTopics = {},
+                    )
+                }
+            }
+            return
+        }
         setContent { IosTheme(dark = false) {
             val stack = rememberSaveable(saver = NavStack.Saver) { NavStack(Route.Notifications) }
             val bars = remember(stack.entries.last().id) { mutableStateOf(true) }
