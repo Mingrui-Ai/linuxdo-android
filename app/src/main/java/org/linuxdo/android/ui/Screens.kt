@@ -1,5 +1,7 @@
 package org.linuxdo.android.ui
 
+import androidx.compose.ui.text.fromHtml
+
 import org.linuxdo.android.ui.design.ForumCategoryIcon
 import org.linuxdo.android.ui.design.ForumTagText
 
@@ -238,8 +240,15 @@ internal fun NotificationRow(
     onOpenTopic: (Long, String, Int?) -> Unit,
     onRead: (Long) -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenBadge: (org.linuxdo.android.data.GrantedBadgeNotice) -> Unit,
 ) {
     val colors = IosTheme.colors
+    fun openNotice() {
+        if (entry.unread) entry.id.toLongOrNull()?.let(onRead)
+        val badge = entry.grantedBadge
+        if (badge != null) onOpenBadge(badge)
+        else entry.topicId?.let { onOpenTopic(it, entry.title, entry.postNumber) }
+    }
     val typeTag = notificationTypeTag(entry.notificationType)
     val tint = notificationTypeTint(entry.notificationType)
     val subtitleParts = remember(entry.subtitle) {
@@ -265,10 +274,7 @@ internal fun NotificationRow(
             .fillMaxWidth()
             .background(colors.card)
             .background(rowBg)
-            .clickable {
-                if (entry.unread) entry.id.toLongOrNull()?.let(onRead)
-                entry.topicId?.let { onOpenTopic(it, entry.title, entry.postNumber) }
-            }
+            .clickable(onClick = ::openNotice)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -279,7 +285,7 @@ internal fun NotificationRow(
             notificationType = entry.notificationType,
             unread = entry.unread,
             avatarSize = 38.dp,
-            onClick = { entry.actor?.let(onOpenUser) },
+            onClick = { if (entry.grantedBadge != null) openNotice() else entry.actor?.let(onOpenUser) },
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -8267,6 +8273,25 @@ internal fun DiscourseBadgeIcon(
 }
 
 @Composable
+private fun BadgeDescription(html: String) {
+    val accent = IosTheme.colors.accent
+    val content = remember(html, accent) {
+        val document = org.jsoup.Jsoup.parseBodyFragment(html)
+        document.select("a[href]").forEach { link ->
+            val url = org.linuxdo.android.ui.html.contentUrl(link.attr("href"))
+            if (url != null) link.attr("href", url) else link.removeAttr("href")
+        }
+        document.select("img").forEach { it.replaceWith(org.jsoup.nodes.TextNode(it.attr("alt"))) }
+        androidx.compose.ui.text.AnnotatedString.fromHtml(document.body().html(),
+            linkStyles = androidx.compose.ui.text.TextLinkStyles(
+                style = androidx.compose.ui.text.SpanStyle(color = accent,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)))
+    }
+    Text(content, style = IosTheme.type.body.copy(fontSize = 13.5.sp),
+        color = IosTheme.colors.label, lineHeight = 19.sp, textAlign = TextAlign.Start)
+}
+
+@Composable
 internal fun BadgeDetailDialog(
     badge: UserBadgeItem,
     onDismiss: () -> Unit,
@@ -8286,6 +8311,7 @@ internal fun BadgeDetailDialog(
                     if (isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.08f),
                     RoundedCornerShape(22.dp)
                 )
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -8349,7 +8375,12 @@ internal fun BadgeDetailDialog(
             Spacer(Modifier.height(12.dp))
 
             // 官方描述
-            if (!badge.description.isNullOrBlank()) {
+            val summary = badge.descriptionHtml
+            val explanation = badge.longDescriptionHtml
+            if (!summary.isNullOrBlank()) {
+                BadgeDescription(summary)
+                Spacer(Modifier.height(12.dp))
+            } else if (!badge.description.isNullOrBlank()) {
                 Text(
                     text = badge.description,
                     style = IosTheme.type.body.copy(fontSize = 13.5.sp),
@@ -8358,6 +8389,17 @@ internal fun BadgeDetailDialog(
                     lineHeight = 19.sp,
                 )
                 Spacer(Modifier.height(12.dp))
+            }
+
+            if (!explanation.isNullOrBlank() && explanation.trim() != summary?.trim()) {
+                BadgeDescription(explanation)
+                Spacer(Modifier.height(12.dp))
+            }
+            if (badge.allowTitle || badge.multipleGrant) {
+                val rules = listOfNotNull("可用作头衔".takeIf { badge.allowTitle },
+                    "可多次获得".takeIf { badge.multipleGrant })
+                Text(rules.joinToString(" · "), style = IosTheme.type.footnote, color = IosTheme.colors.secondaryLabel)
+                Spacer(Modifier.height(8.dp))
             }
 
             // 达成状态
@@ -8378,7 +8420,11 @@ internal fun BadgeDetailDialog(
                 Text(
                     text = if (badge.isEarned) {
                         val timeStr = badge.grantedAt?.take(10) ?: ""
-                        if (timeStr.isNotBlank()) "✅ 已于 $timeStr 获得" else "✅ 已达成解锁条件"
+                        when {
+                            badge.count > 1 -> "已获得 ${badge.count} 次" + if (timeStr.isNotBlank()) " · 最近 $timeStr" else ""
+                            timeStr.isNotBlank() -> "✅ 已于 $timeStr 获得"
+                            else -> "✅ 已达成解锁条件"
+                        }
                     } else {
                         "🔒 尚未达成解锁条件"
                     },
@@ -8390,7 +8436,7 @@ internal fun BadgeDetailDialog(
             if (badge.grantCount > 0) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "全站已有 ${badge.grantCount} 位佬友达成",
+                    text = "全站已授予 ${badge.grantCount} 次",
                     style = IosTheme.type.caption.copy(fontSize = 11.sp),
                     color = IosTheme.colors.secondaryLabel.copy(alpha = 0.7f),
                 )

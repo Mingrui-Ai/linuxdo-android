@@ -4043,6 +4043,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadLdcUserInfo(refresh = true)
     }
 
+    suspend fun loadGrantedBadge(notice: org.linuxdo.android.data.GrantedBadgeNotice): UserBadgeItem {
+        return repository.fetchGrantedBadge(notice, _state.value.username ?: error("请先登录以查看勋章"))
+    }
+
     fun loadProfile(section: ProfileSection, refresh: Boolean = false, more: Boolean = false) {
         val username = _state.value.username ?: run {
             healMissingUsernameIfNeeded()

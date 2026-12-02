@@ -1913,6 +1913,7 @@ data class ProfileEntry(
     val actor: String? = null,
     val postNumber: Int? = null,
     val groupedReplies: GroupedReplies? = null,
+    val grantedBadge: GrantedBadgeNotice? = null,
 )
 
 data class ProfilePage(
@@ -2202,7 +2203,13 @@ data class UserBadgeItem(
     val grantedAt: String? = null,
     val count: Int = 1,
     val isEarned: Boolean = true,
+    val descriptionHtml: String? = null,
+    val longDescriptionHtml: String? = null,
+    val allowTitle: Boolean = false,
+    val multipleGrant: Boolean = false,
 )
+
+data class GrantedBadgeNotice(val id: Long?, val name: String) : java.io.Serializable
 
 data class UserSummaryData(
     val daysVisited: Int = 0,

@@ -50,6 +50,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import org.linuxdo.android.data.GroupedReplies
+import org.linuxdo.android.data.GrantedBadgeNotice
+import org.linuxdo.android.data.UserBadgeItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -138,7 +140,9 @@ internal fun MessagesScreen(
     onOpenChannel: (ChatChannelSummary) -> Unit,
     onStartDirectMessage: (String) -> Unit,
     onSearchUsers: suspend (String) -> List<EditorSuggestion>,
+    loadGrantedBadge: suspend (GrantedBadgeNotice) -> UserBadgeItem,
 ) {
+    var selectedBadge by rememberSaveable(currentUsername) { mutableStateOf<GrantedBadgeNotice?>(null) }
     var confirmRead by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable(section) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(section) { mutableStateOf("") }
@@ -511,6 +515,7 @@ internal fun MessagesScreen(
                         onMore = onMore,
                         onRead = onRead,
                         onOpenTopic = onOpenTopic,
+                        onOpenBadge = { selectedBadge = it },
                         onOpenUser = onOpenUser,
                         searchQuery = if (showSearch && section == MessageSection.Notifications) searchQuery else "",
                     )
@@ -551,6 +556,39 @@ internal fun MessagesScreen(
                         active = active && section == MessageSection.Channels,
                     )
                 }
+            }
+        }
+    }
+
+    selectedBadge?.let { notice ->
+        androidx.compose.runtime.key(currentUsername, notice) {
+            var badge by remember { mutableStateOf<UserBadgeItem?>(null) }
+            var error by remember { mutableStateOf<String?>(null) }
+            var attempt by remember { mutableIntStateOf(0) }
+            val dismiss = { selectedBadge = null }
+            LaunchedEffect(attempt) {
+                error = null
+                try {
+                    badge = loadGrantedBadge(notice)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    error = org.linuxdo.android.net.UserErrorMessage.format(e, "勋章详情加载失败")
+                }
+            }
+            val loaded = badge
+            if (loaded != null) {
+                BadgeDetailDialog(loaded, dismiss)
+            } else {
+                AlertDialog(
+                    onDismissRequest = dismiss,
+                    title = { Text(notice.name.ifBlank { "勋章详情" }) },
+                    text = { Text(error ?: "正在加载勋章说明…") },
+                    confirmButton = {
+                        if (error != null) TextButton(onClick = { attempt++ }) { Text("重试") }
+                    },
+                    dismissButton = { TextButton(onClick = dismiss) { Text("关闭") } },
+                )
             }
         }
     }
@@ -759,6 +797,7 @@ private fun NotificationList(
     onRead: (Long) -> Unit,
     onOpenTopic: (Long, String, Int?, GroupedReplies?) -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenBadge: (GrantedBadgeNotice) -> Unit,
     searchQuery: String,
 ) {
     var refreshRequested by remember { mutableStateOf(false) }
@@ -830,7 +869,7 @@ private fun NotificationList(
                         // 边缘返回的预览发生在 pop 之前，让下面的首条从转场开始就完整可见。
                         if (position.index == 0) list.requestScrollToItem(0)
                         onOpenTopic(id, title, post, entry.groupedReplies)
-                    }, onRead, onOpenUser)
+                    }, onRead, onOpenUser, onOpenBadge)
                 }
                 if (index < entries.lastIndex) {
                     Box(Modifier.fillMaxWidth().background(IosTheme.colors.card)) {

@@ -1933,6 +1933,7 @@ private fun MainNavigation(state: UiState, viewModel: MainViewModel, lifecycle: 
                                     viewModel.openChatWithUser(username) { targetRoute -> stack.push(targetRoute) }
                                 },
                                 onSearchUsers = viewModel::searchUsersForDirectMessage,
+                                loadGrantedBadge = viewModel::loadGrantedBadge,
                                 onOpenTopic = { id, title, postNumber, replies ->
                                     viewModel.markNotificationTopicPending(id, postNumber)
                                     val currentRoute = stack.current

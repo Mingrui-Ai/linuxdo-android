@@ -3874,40 +3874,9 @@ class TopicRepository(
             }
         }
 
-        val result = mutableListOf<UserBadgeItem>()
-        badgeDefMap.values.forEach { b ->
-            val id = b.number("id") ?: return@forEach
-            val name = b.text("name")
-            if (name.isBlank()) return@forEach
-            val rawDesc = b.text("description").ifBlank { null }
-            val cleanDesc = rawDesc?.let { org.jsoup.Jsoup.parseBodyFragment(it).text() } ?: rawDesc
-            val icon = b.text("icon").ifBlank { null }
-            val imageUrl = b.text("image_url").ifBlank { null }?.let { url ->
-                if (url.startsWith("/")) "https://linux.do$url" else url
-            }
-            val badgeTypeId = b.number("badge_type_id")?.toInt() ?: 3
-            val badgeGroupingId = b.number("badge_grouping_id")?.toInt() ?: 0
-            val grantCount = b.number("grant_count")?.toInt() ?: 0
-
-            val earnedInfo = earnedMap[id]
-            val isEarned = earnedInfo != null
-
-            result.add(
-                UserBadgeItem(
-                    id = id,
-                    badgeId = id,
-                    name = name,
-                    description = cleanDesc,
-                    icon = icon,
-                    imageUrl = imageUrl,
-                    badgeTypeId = badgeTypeId,
-                    badgeGroupingId = badgeGroupingId,
-                    grantCount = grantCount,
-                    grantedAt = earnedInfo?.first,
-                    count = earnedInfo?.second ?: 0,
-                    isEarned = isEarned,
-                )
-            )
+        val result = badgeDefMap.mapNotNull { (id, badge) ->
+            val earned = earnedMap[id]
+            parseUserBadge(badge, earned?.first, earned?.second ?: 0)
         }
 
         // 优先已获得（按获得时间倒序），随后按未获得（按等级与获得人数排序）
@@ -3920,6 +3889,44 @@ class TopicRepository(
         saveCachedUserBadges(username, sorted)
         userBadgesMemoryCache[key] = Pair(SystemClock.elapsedRealtime(), sorted)
         return sorted
+    }
+
+    private fun parseUserBadge(badge: JsonObject, grantedAt: String?, count: Int, detail: Boolean = false): UserBadgeItem? {
+        val id = badge.number("id") ?: return null
+        val name = badge.text("name").takeIf { it.isNotBlank() } ?: return null
+        val description = badge.text("description").takeIf { it.isNotBlank() }
+        return UserBadgeItem(
+            id = id, badgeId = id, name = name,
+            description = description?.let { Jsoup.parseBodyFragment(it).text() },
+            icon = badge.text("icon").ifBlank { null },
+            imageUrl = badge.text("image_url").takeIf { it.isNotBlank() }?.let { Config.BASE_URL.toHttpUrl().resolve(it)?.toString() },
+            badgeTypeId = badge.number("badge_type_id")?.toInt() ?: 3,
+            badgeGroupingId = badge.number("badge_grouping_id")?.toInt() ?: 0,
+            grantCount = badge.number("grant_count")?.toInt() ?: 0,
+            grantedAt = grantedAt, count = count, isEarned = count > 0,
+            descriptionHtml = description.takeIf { detail },
+            longDescriptionHtml = badge.text("long_description").takeIf { detail && it.isNotBlank() },
+            allowTitle = detail && badge.text("allow_title") == "true",
+            multipleGrant = detail && badge.text("multiple_grant") == "true",
+        )
+    }
+
+    suspend fun fetchGrantedBadge(notice: GrantedBadgeNotice, username: String): UserBadgeItem {
+        require(username.isNotBlank()) { "请先登录以查看勋章" }
+        val id = notice.id ?: fetchUserBadges(username).singleOrNull { it.name == notice.name }?.badgeId
+            ?: error("找不到这条通知对应的勋章")
+        val page = objectRequest("/user_badges.json?badge_id=$id&username=${encode(username)}&limit=1")
+        val info = page["user_badge_info"] as? JsonObject ?: error("勋章记录暂时不可用")
+        check(info.text("username").equals(username, ignoreCase = true)) { "暂时无法确认当前账号的勋章记录" }
+        val grants = info["user_badges"] as? JsonArray ?: error("勋章记录暂时不可用")
+        val latest = grants.filterIsInstance<JsonObject>().firstOrNull { it.number("badge_id") == id }
+        val count = (info["grant_count"] as? JsonPrimitive)?.intOrNull ?: if (latest != null) 1 else 0
+        // A revoked award has no grant row or sideloaded badge. Its public explanation can still exist.
+        val definition = page.objects("badges").firstOrNull { it.number("id") == id }
+            ?: (objectRequest("/badges/$id.json")["badge"] as? JsonObject)?.takeIf { it.number("id") == id }
+            ?: error("这枚勋章的说明暂时不可用")
+        return parseUserBadge(definition, latest?.text("granted_at")?.ifBlank { null }, count, detail = true)
+            ?: error("这枚勋章的说明暂时不可用")
     }
 
     suspend fun fetchUserBoosts(username: String, beforeBoostId: Long? = null): Pair<List<UserReplyItem>, Long?> {
@@ -4181,6 +4188,7 @@ class TopicRepository(
             actor = resolvedActor,
             postNumber = resolvedPostNumber,
             groupedReplies = groupedReplies(resolvedType, data, notice.text("created_at")),
+            grantedBadge = if (resolvedType == 12) GrantedBadgeNotice(data.number("badge_id"), badgeName) else null,
         )
     }
 

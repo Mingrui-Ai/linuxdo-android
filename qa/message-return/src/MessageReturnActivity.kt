@@ -28,7 +28,10 @@ class MessageReturnActivity : ComponentActivity() {
             var filter by rememberSaveable { mutableStateOf(NotificationFilter.All) }
             val entries = ((-prepended until 0) + (1..60)).map { n -> ProfileEntry(id = n.toString(),
                 title = "Title $n", actor = "Actor $n", subtitle = "Details $n", topicId = n.toLong(),
-                unread = n.toLong() !in read, notificationType = 2) }
+                unread = n.toLong() !in read, notificationType = 2) }.map { entry ->
+                if (entry.id == "3") entry.copy(notificationType = 12, topicId = null, title = "Award notice",
+                    grantedBadge = GrantedBadgeNotice(42, "Fixture medal")) else entry
+            }
             IosNavHost(stack, listBars = bars.takeIf { stack.current == Route.Notifications }) { route ->
                 if (route == Route.Notifications) {
                     MessagesScreen(feedDisplayMode = "", section = section, onSection = { section = it }, leading = {},
@@ -39,7 +42,14 @@ class MessageReturnActivity : ComponentActivity() {
                         onRefreshNotifications = { refreshes++; android.util.Log.i("MessageReturnQa", "refresh=$refreshes") },
                         onMore = {}, onMarkAllRead = {}, onMarkAllChatRead = {}, onRead = { read = ArrayList(read + it) },
                         onOpenTopic = { id, title, _, _ -> stack.push(Route.TopicDetail(id, title)) }, onOpenUser = {},
-                        onRefreshChat = {}, onOpenChannel = {}, onStartDirectMessage = {}, onSearchUsers = { emptyList() })
+                        onRefreshChat = {}, onOpenChannel = {}, onStartDirectMessage = {}, onSearchUsers = { emptyList() },
+                        loadGrantedBadge = { notice ->
+                            check(notice.id == 42L)
+                            UserBadgeItem(42, 42, notice.name, "Short description", null, null, 2, grantCount = 9,
+                                grantedAt = "2026-12-01", count = 2, descriptionHtml = "<p>Short description</p>",
+                                longDescriptionHtml = "<p>First condition</p><p>Second condition</p>",
+                                allowTitle = true, multipleGrant = true)
+                        })
                 } else Column(Modifier.fillMaxSize()) {
                     Text("Detail ${(route as Route.TopicDetail).topicId}")
                     TextButton(onClick = { stack.pop() }) { Text("Back to list") }

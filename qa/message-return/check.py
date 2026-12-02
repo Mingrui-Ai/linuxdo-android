@@ -63,6 +63,22 @@ def swipe(ui, fraction, duration):
 
 try:
     start(); ui = snap('initial'); full = titles(ui)['Title 1']; header = list_bounds(ui)[1]
+    if not args.observe_baseline:
+        original_bounds = bounds(named(ui, 'Award notice'))
+        tap(ui, 'Award notice')
+        dialog = snap('badge-open')
+        contents = ' '.join(n.get('text', '') for n in dialog.iter('node'))
+        check('badge_explanation_and_grant', all(t in contents for t in (
+            'Fixture medal', 'Short description', 'First condition', 'Second condition',
+            '可用作头衔', '可多次获得', '已获得 2 次', '2026-12-01', '全站已授予 9 次')))
+        tap(dialog, '我知道了')
+        ui = snap('badge-dismissed')
+        check('badge_returns_in_place', bounds(named(ui, 'Award notice')) == original_bounds)
+        tap(ui, 'Award notice')
+        named(snap('badge-reopened'), 'Fixture medal')
+        dev('shell', 'input', 'keyevent', '4')
+        ui = snap('badge-back')
+        check('read_badge_can_reopen', bounds(named(ui, 'Award notice')) == original_bounds)
     swipe(ui,.041,850); ui = snap('near-away'); near = titles(ui)
     assert 'Title 1' in near and near['Title 1'] < full-3, (near,full)
     tap(ui,'Details 1'); ui=snap('first-topic'); named(ui,'Detail 1')
