@@ -1,11 +1,11 @@
 {
   "applicationId": "org.linuxdo.android.enhanced",
-  "versionCode": 137,
-  "versionName": "1.3.7",
+  "versionCode": 138,
+  "versionName": "1.3.8",
   "updatesEnabled": true,
   "forceUpdate": false,
   "minVersionCode": 1,
-  "title": "✨ LinuxDo 增强版 1.3.7",
+  "title": "✨ LinuxDo 增强版 1.3.8",
   "changelog": [
     "【🔔 通知与消息】",
     "• 从通知点进帖子再返回，原先在顶部时会完整显示首条，翻过历史时会恢复刚才那条通知和它在屏幕上的位置。",
@@ -23,15 +23,15 @@
     "• 浏览历史和账号资料按需同步，减少首页后台请求。",
     "• 后台通知遵守站点给出的等待时间。发帖、回复或上传遇到限流后，可自行决定何时重试。"
   ],
-  "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.7/linuxdo-enhanced-1.3.7-arm64-v8a.apk",
-  "releasePageUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/tag/enhanced-v1.3.7",
-  "apkSha256": "409988fc167c3926c2dda4dd6c40206254fd239274d6eb254d9b806db3abffb4",
+  "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.8/linuxdo-enhanced-1.3.8-arm64-v8a.apk",
+  "releasePageUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/tag/enhanced-v1.3.8",
+  "apkSha256": "8b9a9520edd08a6fe8151ebb53c44ccdad2e47992056296203b969aaa6586aba",
   "signingCertificateSha256": "fe48f28149708e3ef57ff969e06188bd893bcbf0ae981896c1a3252ca2728c62",
   "packages": {
     "org.linuxdo.android.enhanced": {
       "applicationId": "org.linuxdo.android.enhanced",
-      "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.7/linuxdo-enhanced-1.3.7-arm64-v8a.apk",
-      "apkSha256": "409988fc167c3926c2dda4dd6c40206254fd239274d6eb254d9b806db3abffb4",
+      "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.8/linuxdo-enhanced-1.3.8-arm64-v8a.apk",
+      "apkSha256": "8b9a9520edd08a6fe8151ebb53c44ccdad2e47992056296203b969aaa6586aba",
       "signingCertificateSha256": "fe48f28149708e3ef57ff969e06188bd893bcbf0ae981896c1a3252ca2728c62"
     }
   }
