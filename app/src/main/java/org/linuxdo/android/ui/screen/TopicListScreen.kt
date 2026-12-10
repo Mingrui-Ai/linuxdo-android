@@ -3405,6 +3405,7 @@ internal fun CategoryTag(category: Category, prominent: Boolean = false, onClick
             style = if (prominent) IosTheme.type.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium) else IosTheme.type.footnote.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
             color = fgColor,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
