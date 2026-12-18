@@ -16,7 +16,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -71,6 +70,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.onSizeChanged
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -80,6 +81,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.isActive
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.combinedClickable
@@ -473,39 +475,37 @@ fun CategoryListScreen(
                 }
                 .padding(vertical = 8.dp)) {
                 Box {
-                    IosRow(
-                        onClick = { if (draggedId == null) onOpen(parent) },
-                    ) {
-                        Column(Modifier.weight(1f).padding(top = 5.dp, bottom = 5.dp, end = 8.dp)) {
-                            CategoryTag(parent, prominent = true)
+                    CategoryCardLayout(
+                        tag = { CategoryTag(parent, prominent = true) },
+                        topicCount = {
                             Text(
                                 text = "${parent.topicCount} 个话题",
                                 style = IosTheme.type.caption,
                                 color = IosTheme.colors.secondaryLabel,
-                                modifier = Modifier.padding(top = 5.dp),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        if (levels.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                        },
+                        handle = {
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .semantics { contentDescription = "调整分类顺序" }
+                                    .clickable { showCardMenu = true },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                levels.forEach { category ->
-                                    val levelNum = extractLevelNumber(category.name)
-                                    LevelBadgeChip(
-                                        category = category,
-                                        level = levelNum,
-                                        onClick = { onOpen(category) },
-                                    )
-                                }
+                                Text("≡", style = IosTheme.type.title3, color = IosTheme.colors.secondaryLabel)
                             }
-                        }
-                        Box(Modifier.size(32.dp).semantics { contentDescription = "调整分类顺序" }
-                            .clickable { showCardMenu = true }, contentAlignment = Alignment.Center) {
-                            Text("≡", style = IosTheme.type.title3, color = IosTheme.colors.secondaryLabel)
-                        }
-                    }
+                        },
+                        levels = levels,
+                        onOpenLevel = onOpen,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { if (draggedId == null) onOpen(parent) }
+                            .defaultMinSize(minHeight = IosMetrics.rowMinHeight)
+                            .padding(horizontal = IosMetrics.screenPadding, vertical = 10.dp),
+                    )
 
                     if (showCardMenu) {
                         DropdownMenu(
@@ -1513,6 +1513,179 @@ private fun CategoryPickerSubDialog(
     }
 }
 
+private class ChipLine {
+    val chips = mutableListOf<Placeable>()
+    var width: Int = 0
+    var height: Int = 0
+}
+
+/**
+ * 分类卡片自适应布局：
+ * - 宽屏或等级徽章较少时保持原本的单行左右分布；
+ * - 当左列标题与右列等级徽章无法在同屏宽度内共存时，自动切换为「标题+话题数（上行）+ 等级徽章流式换行（下行）」，
+ *   保证窄屏（如部分 360dp 逻辑宽度机型）在解锁 Lv.3 徽章后不挤压分类名与话题数。
+ */
+@Composable
+private fun CategoryCardLayout(
+    tag: @Composable () -> Unit,
+    topicCount: @Composable () -> Unit,
+    handle: @Composable () -> Unit,
+    levels: List<Category>,
+    onOpenLevel: (Category) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val tagToCountGap = with(density) { 5.dp.roundToPx() }
+    val inlineTagCountGap = with(density) { 8.dp.roundToPx() }
+    val headerToLevelsGap = with(density) { 8.dp.roundToPx() }
+    val levelsToHandleGap = with(density) { 4.dp.roundToPx() }
+    val headerToHandleGap = with(density) { 8.dp.roundToPx() }
+    val chipHorizontalGap = with(density) { 6.dp.roundToPx() }
+    val chipVerticalGap = with(density) { 6.dp.roundToPx() }
+    val stackedSectionGap = with(density) { 8.dp.roundToPx() }
+    val singleRowHeaderVerticalPad = with(density) { 3.dp.roundToPx() }
+
+    Layout(
+        content = {
+            tag()
+            topicCount()
+            handle()
+            levels.forEach { category ->
+                val levelNum = extractLevelNumber(category.name)
+                LevelBadgeChip(
+                    category = category,
+                    level = levelNum,
+                    onClick = { onOpenLevel(category) },
+                )
+            }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val handlePlaceable = measurables[2].measure(loose)
+        val boundedWidth = constraints.hasBoundedWidth
+        val headerSlotMaxWidth = if (boundedWidth) {
+            (constraints.maxWidth - handlePlaceable.width - headerToHandleGap).coerceAtLeast(0)
+        } else {
+            Constraints.Infinity
+        }
+
+        val countPlaceable = measurables[1].measure(loose.copy(maxWidth = headerSlotMaxWidth))
+        val tagPlaceable = measurables[0].measure(loose.copy(maxWidth = headerSlotMaxWidth))
+        val levelPlaceables = measurables.drop(3).map {
+            it.measure(loose.copy(maxWidth = constraints.maxWidth))
+        }
+
+        val headerColWidth = maxOf(tagPlaceable.width, countPlaceable.width)
+        val levelsSingleLineWidth = if (levelPlaceables.isEmpty()) {
+            0
+        } else {
+            levelPlaceables.sumOf { it.width } + chipHorizontalGap * (levelPlaceables.size - 1)
+        }
+
+        val fitsSingleRow = levelPlaceables.isEmpty() ||
+            !boundedWidth ||
+            (headerColWidth + headerToLevelsGap + levelsSingleLineWidth + levelsToHandleGap + handlePlaceable.width <= constraints.maxWidth)
+
+        if (fitsSingleRow) {
+            val naturalWidth = headerColWidth +
+                (if (levelPlaceables.isEmpty()) headerToHandleGap else headerToLevelsGap + levelsSingleLineWidth + levelsToHandleGap) +
+                handlePlaceable.width
+            val totalWidth = if (boundedWidth) {
+                constraints.maxWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
+            } else {
+                naturalWidth.coerceAtLeast(constraints.minWidth)
+            }
+
+            val headerHeight = tagPlaceable.height + tagToCountGap + countPlaceable.height + singleRowHeaderVerticalPad * 2
+            val levelsHeight = levelPlaceables.maxOfOrNull { it.height } ?: 0
+            val totalHeight = maxOf(headerHeight, levelsHeight, handlePlaceable.height, constraints.minHeight)
+
+            layout(totalWidth, totalHeight) {
+                val headerTop = (totalHeight - headerHeight) / 2 + singleRowHeaderVerticalPad
+                tagPlaceable.placeRelative(0, headerTop)
+                countPlaceable.placeRelative(0, headerTop + tagPlaceable.height + tagToCountGap)
+
+                val handleX = (totalWidth - handlePlaceable.width).coerceAtLeast(0)
+                val handleY = (totalHeight - handlePlaceable.height) / 2
+                handlePlaceable.placeRelative(handleX, handleY)
+
+                if (levelPlaceables.isNotEmpty()) {
+                    var chipX = (handleX - levelsToHandleGap - levelsSingleLineWidth).coerceAtLeast(headerColWidth + headerToLevelsGap)
+                    levelPlaceables.forEach { chip ->
+                        chip.placeRelative(chipX, (totalHeight - chip.height) / 2)
+                        chipX += chip.width + chipHorizontalGap
+                    }
+                }
+            }
+        } else {
+            val totalWidth = constraints.maxWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
+            val countFitsInline = tagPlaceable.width + inlineTagCountGap + countPlaceable.width + headerToHandleGap + handlePlaceable.width <= constraints.maxWidth
+            val topHeaderHeight = if (countFitsInline) {
+                maxOf(tagPlaceable.height, countPlaceable.height, handlePlaceable.height)
+            } else {
+                maxOf(tagPlaceable.height + tagToCountGap + countPlaceable.height, handlePlaceable.height)
+            }
+
+            val lines = mutableListOf<ChipLine>()
+            var currentLine = ChipLine()
+            levelPlaceables.forEach { chip ->
+                val neededWidth = if (currentLine.chips.isEmpty()) chip.width else currentLine.width + chipHorizontalGap + chip.width
+                if (currentLine.chips.isNotEmpty() && neededWidth > totalWidth) {
+                    lines += currentLine
+                    currentLine = ChipLine()
+                }
+                if (currentLine.chips.isNotEmpty()) {
+                    currentLine.width += chipHorizontalGap
+                }
+                currentLine.chips += chip
+                currentLine.width += chip.width
+                currentLine.height = maxOf(currentLine.height, chip.height)
+            }
+            if (currentLine.chips.isNotEmpty()) {
+                lines += currentLine
+            }
+
+            val levelsTotalHeight = if (lines.isEmpty()) {
+                0
+            } else {
+                lines.sumOf { it.height } + chipVerticalGap * (lines.size - 1)
+            }
+            val contentHeight = topHeaderHeight + (if (levelsTotalHeight > 0) stackedSectionGap + levelsTotalHeight else 0)
+            val totalHeight = maxOf(contentHeight, constraints.minHeight)
+
+            layout(totalWidth, totalHeight) {
+                val contentTop = (totalHeight - contentHeight) / 2
+                if (countFitsInline) {
+                    tagPlaceable.placeRelative(0, contentTop + (topHeaderHeight - tagPlaceable.height) / 2)
+                    countPlaceable.placeRelative(
+                        tagPlaceable.width + inlineTagCountGap,
+                        contentTop + (topHeaderHeight - countPlaceable.height) / 2,
+                    )
+                } else {
+                    val leftStackHeight = tagPlaceable.height + tagToCountGap + countPlaceable.height
+                    val leftTop = contentTop + (topHeaderHeight - leftStackHeight) / 2
+                    tagPlaceable.placeRelative(0, leftTop)
+                    countPlaceable.placeRelative(0, leftTop + tagPlaceable.height + tagToCountGap)
+                }
+
+                val handleX = (totalWidth - handlePlaceable.width).coerceAtLeast(0)
+                handlePlaceable.placeRelative(handleX, contentTop + (topHeaderHeight - handlePlaceable.height) / 2)
+
+                var lineY = contentTop + topHeaderHeight + stackedSectionGap
+                lines.forEach { line ->
+                    var chipX = 0
+                    line.chips.forEach { chip ->
+                        chip.placeRelative(chipX, lineY + (line.height - chip.height) / 2)
+                        chipX += chip.width + chipHorizontalGap
+                    }
+                    lineY += line.height + chipVerticalGap
+                }
+            }
+        }
+    }
+}
+
 /**
  * 勋章徽章流 (Badge Chip with Arrow)：
  * - Lv.1：浅灰蓝底 + 深蓝字（活力、基础）
@@ -1554,6 +1727,8 @@ private fun LevelBadgeChip(
                     style = IosTheme.type.caption.copy(fontSize = 11.5.sp),
                     fontWeight = FontWeight.Medium,
                     color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 BadgeArrowIcon(color = contentColor)
             }
@@ -1584,6 +1759,8 @@ private fun LevelBadgeChip(
                     style = IosTheme.type.caption.copy(fontSize = 11.5.sp),
                     fontWeight = FontWeight.Medium,
                     color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 BadgeArrowIcon(color = contentColor)
             }
@@ -1614,6 +1791,8 @@ private fun LevelBadgeChip(
                     style = IosTheme.type.caption.copy(fontSize = 11.5.sp),
                     fontWeight = FontWeight.Medium,
                     color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 BadgeArrowIcon(color = contentColor)
             }
@@ -1689,6 +1868,8 @@ private fun LevelBadgeChip(
                     style = IosTheme.type.caption.copy(fontSize = 12.sp, letterSpacing = 0.2.sp),
                     fontWeight = FontWeight.ExtraBold,
                     color = textColor,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 BadgeArrowIcon(color = textColor, bold = true)
             }
