@@ -20,8 +20,8 @@ android {
         applicationId = "org.linuxdo.android.enhanced"
         minSdk = 26
         targetSdk = 36
-        versionCode = 138
-        versionName = "1.3.8"
+        versionCode = 139
+        versionName = "1.3.9"
         ndk { abiFilters += "arm64-v8a" }
     }
 

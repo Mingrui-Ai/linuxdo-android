@@ -1,37 +1,26 @@
 {
   "applicationId": "org.linuxdo.android.enhanced",
-  "versionCode": 138,
-  "versionName": "1.3.8",
+  "versionCode": 139,
+  "versionName": "1.3.9",
   "updatesEnabled": true,
   "forceUpdate": false,
   "minVersionCode": 1,
-  "title": "✨ LinuxDo 增强版 1.3.8",
+  "title": "✨ LinuxDo 增强版 1.3.9",
   "changelog": [
-    "【🔔 通知与消息】",
-    "• 从通知点进帖子再返回，原先在顶部时会完整显示首条，翻过历史时会恢复刚才那条通知和它在屏幕上的位置。",
-    "• 切换通知分类、直接消息或频道筛选时回到第一条并展开顶栏，再点当前分类也可回顶。",
-    "",
-    "【📝 我的话题与送审原稿】",
-    "• 从提交确认卡或侧栏打开「我的话题」，可在本人资料的「话题」列表顶部找到待审核的新话题。",
-    "• 手机送审的原稿按账号加密保存。「重新编辑」会生成独立草稿，保留正文、分类、标签、附件和投票。",
-    "",
-    "【⌨️ 输入与站内跳转】",
-    "• 草稿保留末尾空行和附件前后的换行。回复、简评收键盘时，空框自动关闭，有内容则留在底栏。聊天底栏最多显示六行。",
-    "• 点击帖子或聊天里的分区、子分区和标签链接，即可进入 App 内对应列表。",
-    "",
-    "【🌿 后台请求与重试】",
-    "• 浏览历史和账号资料按需同步，减少首页后台请求。",
-    "• 后台通知遵守站点给出的等待时间。发帖、回复或上传遇到限流后，可自行决定何时重试。"
+    "【🗂️ 分类卡片适配】",
+    "• 修复窄屏机型及解锁 Lv.3 等级徽章后，分类卡片标题被截断、话题数折行挤压的问题（感谢社区贡献者 ChengYeXi）。",
+    "• 宽度充足时保持原有单行排布；空间不足时自动切换为双行紧凑布局，等级徽章流式换行展示并消除横向滚动手势冲突。",
+    "• 为分类标签补充单行省略，避免在受限宽度下字形被硬裁切。"
   ],
-  "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.8/linuxdo-enhanced-1.3.8-arm64-v8a.apk",
-  "releasePageUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/tag/enhanced-v1.3.8",
-  "apkSha256": "8b9a9520edd08a6fe8151ebb53c44ccdad2e47992056296203b969aaa6586aba",
+  "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.9/linuxdo-enhanced-1.3.9-arm64-v8a.apk",
+  "releasePageUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/tag/enhanced-v1.3.9",
+  "apkSha256": "7f0c89665b2473c63ca93cd67c5fcd08010694780763107cb751cef117ebba80",
   "signingCertificateSha256": "fe48f28149708e3ef57ff969e06188bd893bcbf0ae981896c1a3252ca2728c62",
   "packages": {
     "org.linuxdo.android.enhanced": {
       "applicationId": "org.linuxdo.android.enhanced",
-      "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.8/linuxdo-enhanced-1.3.8-arm64-v8a.apk",
-      "apkSha256": "8b9a9520edd08a6fe8151ebb53c44ccdad2e47992056296203b969aaa6586aba",
+      "apkUrl": "https://github.com/Mingrui-Ai/linuxdo-android/releases/download/enhanced-v1.3.9/linuxdo-enhanced-1.3.9-arm64-v8a.apk",
+      "apkSha256": "7f0c89665b2473c63ca93cd67c5fcd08010694780763107cb751cef117ebba80",
       "signingCertificateSha256": "fe48f28149708e3ef57ff969e06188bd893bcbf0ae981896c1a3252ca2728c62"
     }
   }
